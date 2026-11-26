@@ -1,0 +1,19 @@
+{
+  "name": "cinilist-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node --watch --env-file=.env index.js",
+    "start": "node --env-file-if-exists=.env index.js",
+    "db:init": "psql \"${DATABASE_URL:-postgresql://localhost:5432/cinilist}\" -f db/schema.sql"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
+  }
+}

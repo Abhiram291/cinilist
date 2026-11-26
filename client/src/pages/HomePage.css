@@ -1,0 +1,116 @@
+.home {
+  min-height: 100%;
+  padding: 20px 24px 80px;
+}
+
+.home__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  max-width: 1200px;
+  margin: 0 auto 18px;
+}
+
+.home__brand {
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: 3px;
+  color: var(--clr-amber);
+}
+
+.home__user {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 14px;
+  color: var(--clr-steel);
+}
+
+.home__logout {
+  padding: 7px 14px;
+  background: transparent;
+  border: 1px solid var(--clr-slate);
+  border-radius: 999px;
+  color: var(--clr-cream);
+  font-size: 13px;
+  transition: border-color 0.2s, color 0.2s;
+}
+
+.home__logout:hover { border-color: var(--clr-amber); color: var(--clr-amber); }
+
+.home__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+  max-width: 1200px;
+  margin: 48px auto 0;
+}
+
+.home__loading { color: var(--clr-slate); text-align: center; }
+
+.home__notice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  background: rgba(232, 150, 140, 0.1);
+  border: 1px solid rgba(232, 150, 140, 0.4);
+  border-radius: var(--radius-sm);
+  color: var(--clr-error);
+  font-size: 13px;
+}
+
+.home__notice button {
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+}
+
+/* ── Watching / Dropped filter pills ── */
+.home__extra {
+  padding-top: 28px;
+  border-top: 1px solid rgba(103, 117, 133, 0.25);
+}
+
+.home__filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.home__filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: transparent;
+  border: 1px solid rgba(103, 117, 133, 0.5);
+  border-radius: 999px;
+  color: var(--clr-steel);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.home__filter:hover { border-color: var(--clr-steel); }
+
+.home__filter--active,
+.home__filter--active:hover {
+  background: var(--clr-cream);
+  border-color: var(--clr-cream);
+  color: var(--clr-bg);
+}
+
+.home__filter-count {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.7;
+}
+
+.home__extra-seeall { margin-left: auto; }
+
+.home__extra-empty { font-size: 14px; color: var(--clr-slate); }

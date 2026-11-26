@@ -1,0 +1,196 @@
+.mrow { scroll-margin-top: 24px; }
+
+.mrow__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.mrow__heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+
+.mrow__title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 32px;
+  letter-spacing: 1.5px;
+  color: var(--clr-cream);
+  line-height: 1;
+}
+
+.mrow__count {
+  align-self: center;
+  min-width: 26px;
+  padding: 3px 9px;
+  background: rgba(223, 168, 106, 0.15);
+  border: 1px solid rgba(223, 168, 106, 0.4);
+  border-radius: 999px;
+  color: var(--clr-amber);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.mrow__subtitle { font-size: 13px; color: var(--clr-slate); }
+
+.mrow__seeall {
+  flex-shrink: 0;
+  padding: 6px 2px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid transparent;
+  color: var(--clr-amber);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.mrow__seeall:hover { border-bottom-color: var(--clr-amber); }
+
+.mrow__strip {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  padding-bottom: 12px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--clr-slate) transparent;
+}
+
+.mrow__strip > .mcard { scroll-snap-align: start; }
+
+.mrow__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 160px);
+  gap: 24px 18px;
+}
+
+.mrow__empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 26px 28px;
+  border: 1px dashed rgba(103, 117, 133, 0.5);
+  border-radius: var(--radius-lg);
+  color: var(--clr-steel);
+  font-size: 14px;
+}
+
+.mrow__empty-btn {
+  padding: 9px 18px;
+  background: var(--clr-amber);
+  border: none;
+  border-radius: 999px;
+  color: var(--clr-bg);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ── Movie card ── */
+.mcard {
+  position: relative;
+  flex-shrink: 0;
+  width: 160px;
+}
+
+.mcard__open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  text-align: left;
+  color: inherit;
+}
+
+.mcard__poster {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  margin-bottom: 6px;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--clr-plum), #2E1E2A);
+  border: 1px solid rgba(103, 117, 133, 0.3);
+  border-radius: var(--radius-md);
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+
+.mcard__poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.mcard__placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: 1px;
+  color: var(--clr-slate);
+}
+
+.mcard__rating {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  background: rgba(35, 24, 32, 0.85);
+  border: 1px solid rgba(223, 168, 106, 0.5);
+  border-radius: 999px;
+  color: var(--clr-amber);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.mcard__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--clr-cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mcard__year { font-size: 12px; color: var(--clr-slate); }
+
+.mcard__open:hover .mcard__poster,
+.mcard__open:focus-visible .mcard__poster {
+  transform: translateY(-3px);
+  border-color: var(--clr-amber);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+}
+
+.mcard__open:focus-visible { outline: none; }
+
+/* Quick action sits on the bottom of the poster; shows on hover/focus. */
+.mcard__quick {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: calc(160px * 1.5 - 44px);
+  padding: 8px;
+  background: rgba(35, 24, 32, 0.92);
+  border: 1px solid var(--clr-amber);
+  border-radius: 999px;
+  color: var(--clr-amber);
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+
+.mcard:hover .mcard__quick,
+.mcard__quick:focus-visible { opacity: 1; }
+
+.mcard__quick:hover { background: var(--clr-amber); color: var(--clr-bg); }
+
+@media (hover: none) {
+  .mcard__quick { opacity: 1; }
+}

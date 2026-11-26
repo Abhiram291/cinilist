@@ -1,0 +1,106 @@
+.pillnav {
+  display: flex;
+  align-items: center;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 6px;
+  background: var(--clr-plum);
+  border: 1px solid rgba(103, 117, 133, 0.35);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+
+.pillnav__slot {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.pillnav__divider {
+  width: 1px;
+  height: 32px;
+  background: rgba(103, 117, 133, 0.45);
+  flex-shrink: 0;
+}
+
+.pillnav__divider--hidden {
+  visibility: hidden;
+}
+
+.pillnav__segment {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 28px;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  text-align: left;
+  transition: background 0.2s, box-shadow 0.2s;
+}
+
+.pillnav__segment:hover {
+  background: rgba(221, 211, 202, 0.08);
+}
+
+.pillnav__segment--active,
+.pillnav__segment--active:hover {
+  background: var(--clr-cream);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.pillnav__label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--clr-cream);
+}
+
+.pillnav__hint {
+  font-size: 15px;
+  color: var(--clr-steel);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.pillnav__segment--active .pillnav__label { color: var(--clr-bg); }
+.pillnav__segment--active .pillnav__hint { color: var(--clr-plum); }
+
+.pillnav__segment:focus-visible,
+.pillnav__search:focus-visible {
+  outline: 2px solid var(--clr-amber);
+  outline-offset: 2px;
+}
+
+.pillnav__search {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+  padding: 15px 26px;
+  background: linear-gradient(135deg, #E8B87A 0%, var(--clr-amber) 45%, #C98B4F 100%);
+  border: none;
+  border-radius: 999px;
+  color: var(--clr-bg);
+  font-size: 16px;
+  font-weight: 700;
+  transition: transform 0.15s, box-shadow 0.2s;
+}
+
+.pillnav__search:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(223, 168, 106, 0.35);
+}
+
+@media (max-width: 720px) {
+  .pillnav__segment { padding: 10px 14px; }
+  .pillnav__hint { display: none; }
+  .pillnav__search { padding: 12px 14px; }
+  .pillnav__search span { display: none; }
+}

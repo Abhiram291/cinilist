@@ -1,0 +1,330 @@
+# Product Requirements Document (PRD): Cinilist
+
+**Version:** 1.1 (MVP, as built)
+**Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
+**Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
+**Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
+
+---
+
+## Revision history
+
+| Version | Change |
+|---|---|
+| 1.0 | Original MVP specification. |
+| 1.1 | Updated to match the built application. Every change is listed below. |
+
+### Changes from v1.0
+
+| # | Section | v1.0 said | v1.1 (as built) | Why |
+|---|---|---|---|---|
+| 1 | 3.1 Register | Username 3–20 alphanumeric characters | Username **3–30** characters: letters, numbers and underscores | Matches the `VARCHAR(30)` column; underscores are common in usernames |
+| 2 | 3.1 Session | Signed JWT *or* HTTP-only cookie | Signed JWT (7-day expiry) stored in `localStorage` and sent as `Authorization: Bearer` | Chosen option of the two allowed |
+| 3 | 2.3 / 3.3 Search | Separate `/search` page (`SearchPage.jsx`) | **Search panel that opens below the navbar on `/home`** (`SearchPanel.jsx`); no `/search` route | Product owner's design decision (search stays on the dashboard) |
+| 4 | 2.3 Navbar | Links "My List / Recently Watched / Search"; logo and username + Logout inside the nav row | Pill links **"My List / Watched / Search"** plus a separate amber **Search** button; logo, username and Logout in a **top bar above** the navbar | Shorter labels fit the pill design; keeps the pill uncluttered |
+| 5 | 2.3 Navbar | Dark translucent container (`rgba(0,0,0,0.25)`, `#677585` border); active link amber *or* cream | **Plum** container with a 35%-opacity slate border and drop shadow; active link uses the **cream** (`#DDD3CA`) fill | Plum stands out against the darker page base; cream was one of the two allowed options |
+| 6 | 2.1 Palette | CSS variables `--bg-primary`, `--accent-primary`, `--text-primary`, `--text-secondary`, `--border-muted` | Same colours named `--clr-plum`, `--clr-amber`, `--clr-cream`, `--clr-steel`, `--clr-slate`, plus `--clr-bg` (`#231820`, page background) and `--clr-error` (`#E8968C`) | Naming only; a darker page base improves contrast with plum cards |
+| 7 | 4 / 6 / 7 Port | API on `http://localhost:5000` | API on **`http://localhost:5001`** | macOS AirPlay Receiver occupies port 5000 (see BUG-005) |
+| 8 | 4 Folder structure | `client/src/services/api.js`, `server/src/…`, `pages/SearchPage.*`, all specs in `tests/e2e/` | `client/src/api.js`, `server/…` (no `src/`), `components/SearchPanel.*`, `tests/auth.spec.js` + `tests/e2e/*`, `tests/postman/*` | Reflects the actual layout |
+| 9 | 5 Schema | Index `idx_user_movies_completed_at` on `(user_id, completed_at DESC)` | Not created. One index: `user_movies_user_status_idx` on `(user_id, status)` | Each user's library is small; the status index already narrows every dashboard query to one user |
+| 10 | 6 API | Field names in snake_case (`tmdb_id`, `poster_path`, `release_year`) | **camelCase** in all requests and responses (`tmdbId`, `posterPath`, `releaseYear`, `completedAt`…); the database keeps snake_case | JavaScript/JSON convention |
+| 11 | 6.1 `/me` | Returns `{ id, username, email }` | Returns `{ user: { id, username, email, createdAt } }` | Same shape as `register` / `login` |
+| 12 | 6.2 Details | Returns `{ tmdb_id, title, overview, … }` | Returns `{ movie: { tmdbId, title, tagline, overview, releaseDate, releaseYear, runtime, genres, posterPath, backdropPath, voteAverage } }` | Consistent wrapper and casing |
+| 13 | 6.3 Ownership | PATCH/DELETE on another user's movie → `403 Not owner` | Returns **`404 Not found`** (also for malformed ids) | Doesn't reveal that another user's movie exists. PRD §7.1 already accepts 403 *or* 404 |
+| 14 | 6.2 Errors | `502` on TMDB upstream error | `502 Could not reach TMDB` only after **5 automatic retries**; the modal offers **Try again** | Network was resetting TMDB connections (see BUG-001) |
+| 15 | 7 Testing | Postman *or* Bruno | **Postman** collection + environment in `tests/postman/`; also runs with Newman | Tool chosen |
+| 16 | 3.1 / 5 Usernames | Usernames unique (exact match only) | Usernames unique **regardless of case**: "Bob" blocks "bob". Enforced by the unique index `users_username_lower_idx` on `LOWER(username)`; the original casing is still stored and shown | Prevents look-alike names and impersonation (see BUG-008) |
+
+---
+
+## 1. Product Overview & Goals
+
+### 1.1 Vision
+**Cinilist** is a personal movie-tracking web application built strictly for feature films. Users can search for movies via The Movie Database (TMDB) API, organize them into personal watch statuses, log ratings (`1–10`), and write personal reviews or notes — all persisted per user account in PostgreSQL.
+
+### 1.2 Learning & Engineering Objectives
+- **Full-Stack Execution:** Build an end-to-end vertical architecture connecting a React frontend, a Node.js/Express REST API, an external third-party API (TMDB), and a relational PostgreSQL database.
+- **QA & Test Engineering:** Design and execute thorough API tests (Postman) and automated browser end-to-end tests (Playwright) covering happy paths, boundary values, authentication security, and error handling.
+
+### 1.3 Scope & Guardrails
+- **In Scope (v1):**
+  - User registration and login stored securely in PostgreSQL.
+  - Movie-only search powered by TMDB (`/search/movie` & `/movie/{id}`).
+  - Four movie tracking statuses: `Planning`, `Watching`, `Completed`, and `Dropped`.
+  - Stacked row layout on Home featuring **Recently Watched** (`Completed` movies) and **My List** (`Planning` movies), plus filter access for `Watching` and `Dropped`.
+  - Movie rating (`1–10` integer) and free-text personal review/note.
+- **Out of Scope (v1):**
+  - TV series, anime, seasons, or episode counters.
+  - Favorites system, social feeds, public user profiles, or calendar/today widgets.
+  - OAuth / third-party social login (Google/GitHub).
+
+---
+
+## 2. Design System & Visual Guidelines
+
+### 2.1 Color Palette (`client/src/styles/globals.css`)
+
+| Role | Color Name | Hex | CSS Variable | Usage |
+|---|---|---|---|---|
+| Page Base | Deep Night | `#231820` | `--clr-bg` | Page background |
+| Background / Dark Base | Deep Plum | `#3D2B36` | `--clr-plum` | Card containers, surfaces, modal backdrops |
+| Accent / Highlight | Sandy Amber | `#DFA86A` | `--clr-amber` | Primary CTAs, the Search button, rating badges, focus rings, inline form errors |
+| Text / Light Surface | Warm Cream | `#DDD3CA` | `--clr-cream` | Primary headings, movie titles, body text, active nav pill |
+| Secondary UI | Steel Blue-Gray | `#A8BCCA` | `--clr-steel` | Subtitles, release years, secondary buttons, metadata |
+| Muted / Borders | Slate Gray | `#677585` | `--clr-slate` | Card borders, input outlines, inactive nav items, dividers |
+| Error | Soft Coral | `#E8968C` | `--clr-error` | Error banners and failure messages |
+
+### 2.2 Typography (`client/index.html`)
+- **Display & Section Headings:** `Bebas Neue` (uppercase brand wordmark `CINILIST`, hero headlines, and row headers like `RECENTLY WATCHED` and `MY LIST`).
+- **Body, Forms & UI Controls:** `Inter` (movie descriptions, reviews, navigation pills, and form inputs).
+
+### 2.3 Navigation (`Navbar.jsx` + top bar in `HomePage.jsx`)
+- **Top bar:** Brand wordmark `◆ CINILIST` in `Bebas Neue` on the left; logged-in **username** and **Logout** on the right.
+- **Pill navbar (below the top bar):** Plum (`#3D2B36`) pill container with a soft slate border (`#677585` at 35% opacity) and a drop shadow, holding:
+  - **My List** — scrolls to the `Planning` row (shows a count hint, e.g. "3 movies to watch").
+  - **Watched** — scrolls to the `Completed` row.
+  - **Search** — opens the search panel.
+  - An amber **Search** button on the right that also opens the search panel.
+- **Active link:** cream (`#DDD3CA`) pill fill with dark text.
+
+---
+
+## 3. User Flows & Functional Requirements
+
+### 3.1 Landing & Authentication (`/`)
+- **Landing Page (`LandingPage.jsx`):**
+  - Displays the Cinilist value proposition with a tabbed **Sign In** / **Register** card.
+  - **Register Form:** Requires `username` (**3–30 characters: letters, numbers, underscores**; unique **regardless of case**, so "Bob" and "bob" can't both exist), `email` (valid format, unique, stored lowercase), `password` (8–72 characters), and **Confirm Password** (must match).
+  - **Sign In Form:** Accepts `email` (case-insensitive) and `password`.
+  - **Validation & Feedback:** Clear inline errors in `#DFA86A` for invalid fields, duplicate accounts, or wrong credentials, without page reloads. Wrong password and unknown email show the **same** generic message.
+  - **Session Handling:** On successful sign-in/register, the backend issues a signed JWT (7-day expiry). The client stores it in `localStorage` and redirects to `/home`. Authenticated users visiting `/` are redirected to `/home`; signed-out users visiting `/home` are redirected to `/`. An invalid or expired token is cleared.
+
+### 3.2 Home Dashboard (`/home`)
+Cinilist stacks lists vertically in full-width horizontal rows:
+1. **Row 1 — Recently Watched (`status = 'completed'`):**
+   - Header: `RECENTLY WATCHED` + total count badge + `SEE ALL` / `SHOW LESS` toggle (expands the row into a grid).
+   - Cards ordered by most recently marked `Completed` (`completed_at DESC`).
+   - Each card displays: TMDB Poster (`2:3`), Movie Title, Release Year, and User Rating badge (e.g. `8/10` in `#DFA86A`) if rated.
+   - Empty State: *"No completed movies yet — search a movie to log your first watch."* with a **Search movies** button.
+2. **Row 2 — My List (`status = 'planning'`):**
+   - Header: `MY LIST` + subtitle *"Movies planned to watch"* + `SEE ALL` / `SHOW LESS`.
+   - Cards ordered by most recently added (`created_at DESC`).
+   - Quick action: **✓ Mark watched** (moves the card into *Recently Watched* instantly), or click the card to open the **Movie Details Modal**.
+   - Empty State: *"Nothing planned yet — search a movie and add it to your list."*
+3. **Row 3 — Watching & Dropped:**
+   - Compact filter pills (`Watching`, `Dropped`, each with a count) below *My List*.
+
+### 3.3 Movie Search Panel (on `/home`)
+- **Opening:** The **Search** pill or the amber **Search** button opens a search bar **directly below the navbar**. **Close** or `Esc` closes it.
+- **Search Input:** Debounced (`300ms`) search bar querying `/api/tmdb/search?q=<query>` (which proxies TMDB's `/search/movie` so the TMDB API key stays on the server). Queries are limited to 100 characters; a newer query cancels the previous request.
+- **Movie-Only Enforcement:** Only TMDB movie endpoints are used; adult content and items missing a title or release date are filtered out.
+- **Search Result Cards:**
+  - TMDB Poster ("No poster" placeholder if `posterPath` is null), Title, Release Year, overview snippet, and TMDB average score (★).
+  - **Add / Status Selector:**
+    - Not in the user's library: **"+ Add to My List"** (adds as `Planning`) plus a dropdown to add as `Planning`, `Watching`, `Completed`, or `Dropped`.
+    - Already in the library: a status pill (`In My List`, `Watching`, `Completed`, `Dropped`) that opens the edit modal.
+  - No matches: *"No movies found for '…'."*
+
+### 3.4 Movie Detail & Review Modal
+Clicking any movie card or search result opens a modal where the user can:
+- View full movie metadata (Backdrop, Poster, Title, Tagline, Release Date, Runtime, Genres, Overview). If TMDB details fail to load, the search overview stays visible with a **Try again** link.
+- **Change Status:** Switch between `Planning`, `Watching`, `Completed`, and `Dropped`.
+  - *Business Rule:* Setting status to `Completed` stamps `completed_at = NOW()` so it appears at the front of **Recently Watched**. Moving a movie out of `Completed` clears `completed_at`.
+- **Set Rating:** Select an integer from **1 to 10**, or **Clear** it (`null`).
+- **Write / Edit Review & Note:** Multi-line text area (up to 2,000 characters, with a live counter), saved to PostgreSQL. An empty review is saved as `null`.
+- **Save:** Sends only the fields that changed. For a movie not yet in the library, the button reads **Add to library**.
+- **Remove from Library:** Deletes the entry after an inline confirmation (**Yes, remove** / **Keep**).
+- `Esc` or clicking outside closes the modal; the page behind does not scroll.
+
+---
+
+## 4. System Architecture & Folder Structure
+
+```
+cinilist/
+├── client/                        # React + Vite frontend (http://localhost:5173)
+│   ├── index.html                 # Google Fonts (Bebas Neue + Inter)
+│   ├── vite.config.js
+│   ├── package.json
+│   ├── .env                       # VITE_API_URL=http://localhost:5001/api
+│   └── src/
+│       ├── main.jsx
+│       ├── App.jsx                # Routes: "/", "/home" (+ ProtectedRoute); others → "/"
+│       ├── api.js                 # fetch wrapper: auth header, ApiError, abort signals
+│       ├── context/
+│       │   └── AuthContext.jsx    # Session state & auth helpers
+│       ├── lib/
+│       │   └── movies.js          # Poster URLs, statuses, sort helpers
+│       ├── components/
+│       │   ├── ProtectedRoute.jsx
+│       │   ├── Navbar.jsx/.css    # Pill navigation (My List, Watched, Search)
+│       │   ├── SearchPanel.jsx/.css # Debounced TMDB search below the navbar
+│       │   ├── MovieRow.jsx/.css  # Horizontal row + SEE ALL + empty states
+│       │   ├── MovieCard.jsx      # 2:3 poster card + rating badge + Mark watched
+│       │   └── MovieModal.jsx/.css # Status, 1-10 rating, review editor, remove
+│       ├── styles/
+│       │   └── globals.css        # Palette variables & base typography
+│       └── pages/
+│           ├── LandingPage.jsx/.css
+│           └── HomePage.jsx/.css
+├── server/                        # Node.js + Express backend (http://localhost:5001)
+│   ├── package.json               # dev, start, db:init
+│   ├── .env                       # PORT, DATABASE_URL, JWT_SECRET, JWT_EXPIRES_IN,
+│   │                              # CLIENT_ORIGIN, TMDB_API_KEY (git-ignored)
+│   ├── index.js                   # Express app: CORS, JSON, routes, error handler
+│   ├── db/
+│   │   ├── index.js               # PostgreSQL connection pool (pg)
+│   │   └── schema.sql             # DDL tables & constraints (safe to re-run)
+│   ├── middleware/
+│   │   └── auth.js                # JWT verification
+│   └── routes/
+│       ├── auth.js                # Register, login, current user (/me)
+│       ├── tmdb.js                # TMDB proxy (search + details, with retries)
+│       └── movies.js              # CRUD for user movie entries
+├── tests/                         # Automated QA suite
+│   ├── playwright.config.js       # Starts API + client if not running
+│   ├── auth.spec.js
+│   ├── e2e/
+│   │   ├── helpers.js
+│   │   ├── search-and-list.spec.js
+│   │   ├── review-and-status.spec.js
+│   │   └── persistence.spec.js
+│   └── postman/
+│       ├── Cinilist.postman_collection.json
+│       └── Cinilist-local.postman_environment.json
+└── docs/
+    ├── PRD.md
+    └── BUG_LOG.md
+```
+
+**Server environment variables:** `PORT` (5001), `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN` (`7d`), `CLIENT_ORIGIN` (allowed CORS origin), `TMDB_API_KEY` (v3 API key or v4 read access token).
+
+---
+
+## 5. Database Schema (PostgreSQL)
+
+```sql
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- 1. Users Table
+CREATE TABLE IF NOT EXISTS users (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    username      VARCHAR(30)  NOT NULL UNIQUE,
+    email         VARCHAR(255) NOT NULL UNIQUE,
+    password_hash TEXT         NOT NULL,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- Usernames are unique regardless of case: "Bob" and "bob" can't both exist.
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_idx ON users (LOWER(username));
+
+-- 2. User Movies Table (Strictly Movies)
+CREATE TABLE IF NOT EXISTS user_movies (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tmdb_id      INTEGER NOT NULL,
+    title        VARCHAR(255) NOT NULL,
+    poster_path  TEXT,
+    release_year VARCHAR(4),
+    status       VARCHAR(20) NOT NULL CHECK (status IN ('planning', 'watching', 'completed', 'dropped')),
+    rating       SMALLINT CHECK (rating IS NULL OR (rating >= 1 AND rating <= 10)),
+    review       TEXT,
+    completed_at TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, tmdb_id)
+);
+
+-- Index for dashboard queries
+CREATE INDEX IF NOT EXISTS user_movies_user_status_idx ON user_movies (user_id, status);
+```
+
+Passwords are hashed with **bcrypt (cost 12)** before storage. Review length (2,000 characters) is enforced by the API.
+
+### Key Database Constraints to Verify in QA
+- `UNIQUE (user_id, tmdb_id)`: Prevents the same user from adding duplicate rows of the same movie, while allowing two different users to track the same movie independently.
+- `CHECK (status IN (...))`: Rejects invalid status strings at the database layer.
+- `CHECK (rating >= 1 AND rating <= 10)`: Rejects `0`, `11`, or negative ratings even if the API is bypassed.
+- `ON DELETE CASCADE`: Deleting a user deletes their movies.
+- `UNIQUE INDEX ON LOWER(username)`: Rejects "bob" when "Bob" already exists (returns `409`).
+
+---
+
+## 6. REST API Specification
+
+Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` routes require `Authorization: Bearer <token>`. All request and response bodies use **camelCase**. Errors are JSON: `{ "error": "message" }`, plus `fields: { field: "message" }` for validation errors.
+
+### 6.0 Health
+
+| Method | Endpoint | Success Response | Error Codes |
+|---|---|---|---|
+| `GET` | `/api/health` | `200 OK { status: "ok", db: "ok" }` | `503 { status: "degraded", db: "unreachable" }` |
+
+### 6.1 Authentication Endpoints
+
+| Method | Endpoint | Body / Params | Success Response | Error Codes |
+|---|---|---|---|---|
+| `POST` | `/api/auth/register` | `{ username, email, password }` | `201 Created { token, user }` | `400` Validation error, `409` Duplicate email/username |
+| `POST` | `/api/auth/login` | `{ email, password }` | `200 OK { token, user }` | `400` Missing fields, `401` Invalid credentials |
+| `GET` | `/api/auth/me` | Header: `Bearer <token>` | `200 OK { user }` | `401` Missing/expired/invalid token |
+
+`user` = `{ id, username, email, createdAt }`. The password hash is never returned.
+
+### 6.2 TMDB Proxy Endpoints (Server-Side)
+
+| Method | Endpoint | Query / Params | Success Response | Error Codes |
+|---|---|---|---|---|
+| `GET` | `/api/tmdb/search` | `?q=inception&page=1` | `200 OK { results: [{ tmdbId, title, releaseYear, posterPath, overview, voteAverage }], page, totalPages }` (movies only) | `400` Empty or too-long query, `401`, `502` TMDB unreachable after 5 retries |
+| `GET` | `/api/tmdb/movie/:tmdbId` | Path param `tmdbId` | `200 OK { movie: { tmdbId, title, tagline, overview, releaseDate, releaseYear, runtime, genres, posterPath, backdropPath, voteAverage } }` | `400` Invalid id, `401`, `404` Movie not found, `502` |
+
+### 6.3 User Movie Library Endpoints
+
+| Method | Endpoint | Body / Params | Success Response | Error Codes |
+|---|---|---|---|---|
+| `GET` | `/api/movies` | Optional `?status=completed` | `200 OK { movies: [...] }` | `400` Invalid status, `401` |
+| `POST` | `/api/movies` | `{ tmdbId, title, posterPath?, releaseYear?, status?, rating?, review? }` (status defaults to `planning`) | `201 Created { movie }` | `400` Invalid fields, `401`, `409` Movie already in user's list |
+| `PATCH` | `/api/movies/:id` | `{ status?, rating?, review? }` | `200 OK { movie }` | `400` Validation error, `401`, `404` Not found **or not owned by this user** |
+| `DELETE` | `/api/movies/:id` | Path param `id` (UUID) | `204 No Content` | `401`, `404` Not found **or not owned by this user** |
+
+`movie` = `{ id, tmdbId, title, posterPath, releaseYear, status, rating, review, completedAt, createdAt, updatedAt }`.
+
+Other: unknown `/api/*` routes return `404` JSON; malformed JSON bodies return `400`.
+
+---
+
+## 7. QA & Testing Strategy (Synfolix Apprenticeship Plan)
+
+### 7.1 API Testing (Postman) — `tests/postman/`
+A collection (`Cinilist API`, 49 requests, 87 assertions) with an environment (`Cinilist – local`: `base_url = http://localhost:5001/api`, `auth_token`, `auth_token_b`, `movie_id`, optional `tmdb_api_key`). Run the whole collection in order; each run creates fresh users. It validates:
+1. **Auth Flow:** Register → Login → capture `token`; password hash never returned. Verify hashing in PostgreSQL manually: `SELECT password_hash FROM users` (values start with `$2b$12$`).
+2. **Auth Negative Cases:** Duplicate email/username (`409`), invalid email / short password / short username (`400`), wrong password and unknown email (`401`, same message), `/me` without or with a garbage token (`401`).
+3. **TMDB Search:** `/api/tmdb/search?q=Interstellar` → only movies (no `media_type: "tv"`), every result has core metadata, and the TMDB API key never appears in response headers or body. Empty query (`400`), special characters, no token (`401`), details found/not found.
+4. **CRUD & Constraints:**
+   - `POST /api/movies` with `status: "planning"` → `201 Created`.
+   - Duplicate `POST` with the same `tmdbId` for the same user → `409 Conflict`.
+   - `rating: 11`, `0`, `-1`, `7.5` or `status: "favorite"` → `400 Bad Request`.
+   - Review of 2,001 characters → `400`; exactly 2,000 → `200`.
+   - `PATCH` with `status: "completed", rating: 9, review: "Great pacing"` → `200 OK` and `completedAt` is populated; leaving `completed` clears it.
+   - **Cross-User Isolation:** User B cannot see, `PATCH` or `DELETE` User A's movie (`404`); User B can add the same movie independently.
+
+Run in the Postman app (**Run collection**) or from a terminal:
+`npx newman run Cinilist.postman_collection.json -e Cinilist-local.postman_environment.json`
+
+### 7.2 End-to-End Browser Testing (Playwright) — `tests/`
+1. **`auth.spec.js`** (13 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected.
+2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
+3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
+4. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
+
+Run with `cd tests && npx playwright test` (starts the API and client if needed).
+
+---
+
+## 8. Build & Test Milestones
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | **Database & Auth Backend:** `users` table, `/api/auth/register`, `/login`, `/me`, `LandingPage.jsx` connected; verified with Postman + `auth.spec.js`. | ✅ Done |
+| 2 | **TMDB Search Integration:** `/api/tmdb/search` and `/movie/:tmdbId` proxy; search panel with the pill navbar; edge cases (empty search, special characters). | ✅ Done |
+| 3 | **Movie Library CRUD & Stacked Home Rows:** `user_movies` table, `/api/movies` endpoints, `HomePage.jsx` with **Recently Watched**, **My List** and Watching/Dropped filters. | ✅ Done |
+| 4 | **Ratings, Reviews & Full E2E Suite:** `MovieModal.jsx` (status transitions, `1–10` ratings, reviews); full Postman collection (49/49, 87/87) and Playwright suite (21/21); bugs logged with reproduction steps and root causes in `docs/BUG_LOG.md`. | ✅ Done |
