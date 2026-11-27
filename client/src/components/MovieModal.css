@@ -286,3 +286,10 @@
   font-weight: 700;
   text-decoration: underline;
 }
+
+/* 16px stops iPhone Safari from zooming in when the review box is tapped */
+@media (max-width: 560px) {
+  .modal { padding: 24px 12px; }
+  .modal__review { font-size: 16px; }
+  .modal__hero { height: 160px; }
+}

@@ -482,3 +482,36 @@
   transform: none;
   box-shadow: none;
 }
+
+/* ══════════════════════════════
+   PHONES & NARROW TABLETS
+   One column: short brand intro on top, sign-in card below.
+   The decorative film strip and poster stack are hidden.
+══════════════════════════════ */
+@media (max-width: 900px) {
+  .landing { flex-direction: column; min-height: 100dvh; }
+  .filmstrip { display: none; }
+
+  .landing__left {
+    flex: none;
+    padding: 40px 24px 8px;
+  }
+  .landing__left::after { display: none; }
+
+  .landing__headline { font-size: 44px; }
+  .landing__sub { font-size: 14px; line-height: 1.6; }
+  .landing__sub br { display: none; }
+
+  .poster-stack,
+  .pillars { display: none; }
+
+  .landing__right {
+    flex: none;
+    padding: 24px 24px 40px;
+    justify-content: center;
+  }
+  .auth-card { max-width: 420px; }
+
+  /* 16px stops iPhone Safari from zooming in when a field is tapped */
+  .field input { font-size: 16px; }
+}

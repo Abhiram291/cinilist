@@ -114,3 +114,19 @@
 .home__extra-seeall { margin-left: auto; }
 
 .home__extra-empty { font-size: 14px; color: var(--clr-slate); }
+
+/* ── Phones ── */
+@media (max-width: 560px) {
+  .home { padding: 16px 16px 64px; }
+  .home__top { gap: 12px; }
+  .home__brand { white-space: nowrap; font-size: 22px; letter-spacing: 2px; }
+  .home__user { min-width: 0; gap: 10px; font-size: 13px; }
+  .home__user > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .home__logout { flex-shrink: 0; white-space: nowrap; padding: 6px 12px; }
+  .home__rows { gap: 36px; margin-top: 32px; }
+}

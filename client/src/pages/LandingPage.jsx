@@ -149,7 +149,7 @@ export default function LandingPage() {
             <span className="landing__headline--accent">Your story.</span>
           </h1>
           <p className="landing__sub">
-            Track every film you've watched, build your watchlist,<br />
+            Track every film you've watched, build your watchlist,{' '}<br />
             and own your taste in cinema.
           </p>
 

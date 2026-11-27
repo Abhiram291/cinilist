@@ -168,3 +168,13 @@
 .status-pill--dropped { color: var(--clr-slate); }
 
 .search__input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+/* ── Phones ── */
+@media (max-width: 560px) {
+  .result { gap: 12px; padding: 8px 4px; }
+  .result__poster { width: 60px; }
+  .result__title { font-size: 15px; }
+  /* Keep the dropdown arrow narrow so "+ Add to My List" stays on one line */
+  .result__add-btn { white-space: nowrap; }
+  .result__add-select { width: 36px; flex-shrink: 0; font-size: 16px; padding: 4px 0; }
+}

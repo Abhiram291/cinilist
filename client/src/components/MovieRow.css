@@ -196,3 +196,9 @@
 @media (hover: none) {
   .mcard__quick { display: none; }
 }
+
+/* ── Phones ── */
+@media (max-width: 560px) {
+  .mrow__title { font-size: 26px; letter-spacing: 1px; }
+  .mrow__heading { gap: 8px; }
+}
