@@ -42,7 +42,12 @@ export default function MovieCard({ movie, onOpen, onMarkWatched }) {
           disabled={busy}
           aria-label={`Mark ${movie.title} as completed`}
         >
-          {busy ? 'Saving…' : '✓ Mark watched'}
+          {/* On touch screens only the icon shows (the label is hidden in CSS). */}
+          {busy ? (
+            <><span className="mcard__quick-label">Saving</span>…</>
+          ) : (
+            <>✓<span className="mcard__quick-label"> Mark watched</span></>
+          )}
         </button>
       )}
     </div>

@@ -191,6 +191,20 @@
 
 .mcard__quick:hover { background: var(--clr-amber); color: var(--clr-bg); }
 
+/* Touch screens have no hover, so the button is always visible there.
+   Shrink it to a small round ✓ in the corner so it doesn't cover the poster. */
 @media (hover: none) {
-  .mcard__quick { opacity: 1; }
+  .mcard__quick {
+    opacity: 1;
+    left: auto;
+    right: 8px;
+    top: calc(160px * 1.5 - 48px);
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    font-size: 18px;
+    line-height: 1;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  }
+  .mcard__quick-label { display: none; }
 }
