@@ -1,10 +1,26 @@
 import { Router } from 'express'
 import bcrypt from 'bcrypt'
 import jwt from 'jsonwebtoken'
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { query } from '../db/index.js'
 import { requireAuth } from '../middleware/auth.js'
 
 const router = Router()
+
+// Stops password guessing: after 10 wrong passwords for the same email from
+// the same IP within 15 minutes, login answers 429 until the window passes.
+// Only wrong-password (401) responses count, so normal sign-ins are never limited.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (req) =>
+    `${ipKeyGenerator(req.ip)}:${String(req.body?.email ?? '').trim().toLowerCase()}`,
+  requestWasSuccessful: (req, res) => res.statusCode !== 401,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many failed sign-in attempts. Try again in 15 minutes.' },
+})
 
 const SALT_ROUNDS = 12
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/
@@ -72,7 +88,7 @@ router.post('/register', async (req, res, next) => {
 })
 
 // POST /api/auth/login  { email, password }
-router.post('/login', async (req, res, next) => {
+router.post('/login', loginLimiter, async (req, res, next) => {
   try {
     const email = String(req.body?.email ?? '').trim().toLowerCase()
     const password = String(req.body?.password ?? '')

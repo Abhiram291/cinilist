@@ -12,6 +12,10 @@ if (!process.env.JWT_SECRET) {
 
 const app = express()
 
+// Render sits one proxy in front of the API, so read the visitor's real IP
+// from X-Forwarded-For (used by the login rate limiter).
+app.set('trust proxy', 1)
+
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }))
 app.use(express.json({ limit: '100kb' }))
 

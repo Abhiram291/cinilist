@@ -156,3 +156,21 @@ test.describe('Session', () => {
     expect(await page.evaluate(() => localStorage.getItem('cinilist_token'))).toBeNull()
   })
 })
+
+test.describe('Brute-force protection', () => {
+  test('after 10 wrong passwords, sign-in is blocked even with the right one', async ({ page, request }) => {
+    const user = newUser()
+    await createUserViaApi(request, user)
+
+    for (let i = 0; i < 10; i++) {
+      const res = await request.post(`${API}/auth/login`, {
+        data: { email: user.email, password: 'wrong-password' },
+      })
+      expect(res.status()).toBe(401)
+    }
+
+    await fillSignIn(page, user.email, user.password)
+    await expect(page.getByRole('alert')).toContainText('Too many failed sign-in attempts')
+    await expect(page).toHaveURL(/\/$/)
+  })
+})

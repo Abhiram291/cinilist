@@ -7,6 +7,7 @@ import Navbar from '../components/Navbar'
 import SearchPanel from '../components/SearchPanel'
 import MovieRow, { CardStrip, EmptyState } from '../components/MovieRow'
 import MovieModal from '../components/MovieModal'
+import TmdbCredit from '../components/TmdbCredit'
 import './HomePage.css'
 
 const EXTRA_FILTERS = [
@@ -227,6 +228,7 @@ export default function HomePage() {
             </section>
           </>
         )}
+        <TmdbCredit />
       </main>
 
       {modalMovie && (

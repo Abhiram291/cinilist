@@ -53,3 +53,17 @@ button {
 input, textarea, select {
   font-family: inherit;
 }
+
+/* ── TMDB attribution (required by TMDB's API terms) ── */
+.tmdb-credit {
+  margin-top: 24px;
+  padding: 0 16px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--clr-slate);
+}
+
+.tmdb-credit a {
+  color: var(--clr-steel);
+}

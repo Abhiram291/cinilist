@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import TmdbCredit from '../components/TmdbCredit'
 import './LandingPage.css'
 
 /* ── Mock posters — will be replaced with real TMDB data later ── */
@@ -326,6 +327,8 @@ export default function LandingPage() {
               {activeTab === 'signin' ? 'Register' : 'Sign In'}
             </button>
           </p>
+
+          <TmdbCredit />
 
         </div>
       </div>
