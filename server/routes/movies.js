@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { query } from '../db/index.js'
 import { requireAuth } from '../middleware/auth.js'
+import { tmdb, yearOf } from '../lib/tmdb.js'
 
 const router = Router()
 router.use(requireAuth) // every route here is scoped to req.userId
@@ -8,6 +9,9 @@ router.use(requireAuth) // every route here is scoped to req.userId
 const STATUSES = ['planning', 'watching', 'completed', 'dropped']
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_REVIEW = 2000
+// Stops one account filling the free database (1 GB) for everyone (SEC-008).
+// Far above what a real person adds.
+const MAX_MOVIES = 5000
 const COLUMNS = `id, tmdb_id, title, poster_path, release_year, status, rating, review,
                  completed_at, created_at, updated_at`
 
@@ -77,31 +81,49 @@ router.get('/', async (req, res, next) => {
   }
 })
 
-// POST /api/movies  { tmdbId, title, posterPath?, releaseYear?, status?, rating?, review? }
+// POST /api/movies  { tmdbId, status?, rating?, review? }
+// Title, poster and year come from TMDB, not from the request (SEC-009), so a
+// list can only ever show real TMDB data. Any title/posterPath/releaseYear in
+// the body is ignored.
 router.post('/', async (req, res, next) => {
   try {
     const body = req.body ?? {}
     const { errors, values } = checkEditable({ status: 'planning', ...body })
 
     const tmdbId = body.tmdbId
-    if (!Number.isInteger(tmdbId) || tmdbId <= 0) errors.tmdbId = 'tmdbId must be a positive integer'
-
-    const title = typeof body.title === 'string' ? body.title.trim() : ''
-    if (!title || title.length > 255) errors.title = 'Title is required (max 255 characters)'
-
-    const posterPath = body.posterPath ?? null
-    if (posterPath !== null && (typeof posterPath !== 'string' || !/^\/[\w.-]+$/.test(posterPath))) {
-      errors.posterPath = 'posterPath must look like "/abc123.jpg" or be null'
-    }
-
-    const releaseYear = body.releaseYear ?? null
-    if (releaseYear !== null && !/^\d{4}$/.test(String(releaseYear))) {
-      errors.releaseYear = 'releaseYear must be a 4-digit year or null'
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0 || tmdbId > 2147483647) {
+      errors.tmdbId = 'tmdbId must be a positive integer'
     }
 
     if (Object.keys(errors).length) {
       return res.status(400).json({ error: 'Validation failed', fields: errors })
     }
+
+    const { rows: counted } = await query(
+      'SELECT COUNT(*)::int AS n FROM user_movies WHERE user_id = $1',
+      [req.userId]
+    )
+    if (counted[0].n >= MAX_MOVIES) {
+      return res.status(403).json({
+        error: `Your library is full (${MAX_MOVIES.toLocaleString('en')} movies). Remove some to add more.`,
+      })
+    }
+
+    let m
+    try {
+      m = await tmdb(`/movie/${tmdbId}`)
+    } catch (err) {
+      if (err.status === 404) {
+        return res.status(400).json({ error: 'Validation failed', fields: { tmdbId: 'No TMDB movie has this id' } })
+      }
+      throw err
+    }
+    if (m.adult || !m.title) {
+      return res.status(400).json({ error: 'Validation failed', fields: { tmdbId: 'No TMDB movie has this id' } })
+    }
+    const title = m.title.slice(0, 255)
+    const posterPath = typeof m.poster_path === 'string' && /^\/[\w.-]+$/.test(m.poster_path) ? m.poster_path : null
+    const releaseYear = yearOf(m.release_date)
 
     const { rows } = await query(
       `INSERT INTO user_movies
@@ -111,7 +133,7 @@ router.post('/', async (req, res, next) => {
        RETURNING ${COLUMNS}`,
       [
         req.userId, tmdbId, title, posterPath,
-        releaseYear === null ? null : String(releaseYear),
+        releaseYear,
         values.status, values.rating ?? null, values.review ?? null,
       ]
     )

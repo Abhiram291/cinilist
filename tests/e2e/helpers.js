@@ -8,7 +8,7 @@ export const DUNE = { tmdbId: 438631, title: 'Dune', releaseYear: '2021' }
 // Unique user per test so runs never collide with each other or old data.
 export function newUser() {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-  return { username: `pw_${id}`, email: `pw_${id}@example.com`, password: 'password123' }
+  return { username: `pw_${id}`, email: `pw_${id}@example.com`, password: 'Cl-test-7Hq2-wZp9' }
 }
 
 /** Registers a fresh user via the API and returns { user, token }. */

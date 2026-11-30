@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 const API = 'http://localhost:5001/api'
-const PASSWORD = 'password123'
+const PASSWORD = 'Cl-test-7Hq2-wZp9'
 
 // Unique user per test so runs never collide with each other or old data.
 function newUser() {
@@ -58,7 +58,7 @@ test.describe('Register', () => {
 
     await expect(page.getByText(/Username must be 3–30 characters/)).toBeVisible()
     await expect(page.getByText('Enter a valid email address')).toBeVisible()
-    await expect(page.getByText('Password must be 8–72 characters')).toBeVisible()
+    await expect(page.getByText('Password must be 10–72 characters')).toBeVisible()
   })
 
   test('duplicate email is rejected without revealing the email is registered', async ({ page, request }) => {
@@ -118,6 +118,22 @@ test.describe('Sign in', () => {
   test('unknown email shows the same generic error', async ({ page }) => {
     await fillSignIn(page, newUser().email, PASSWORD)
     await expect(page.getByRole('alert')).toHaveText('Invalid email or password')
+  })
+})
+
+test.describe('Password rules', () => {
+  test('a 9-character password is refused before hitting the API', async ({ page }) => {
+    const user = { ...newUser(), password: 'abcdefgh9' }
+    await fillRegister(page, user)
+    await expect(page.getByText('Password must be 10–72 characters')).toBeVisible()
+    await expect(page).toHaveURL(/\/$/)
+  })
+
+  test('a password from a known data breach is refused by the server', async ({ page }) => {
+    // "password123" is long enough for the form, but it's in the HIBP breach list.
+    await fillRegister(page, { ...newUser(), password: 'password123' })
+    await expect(page.getByText('This password has appeared in a data breach')).toBeVisible({ timeout: 10_000 })
+    await expect(page).toHaveURL(/\/$/)
   })
 })
 

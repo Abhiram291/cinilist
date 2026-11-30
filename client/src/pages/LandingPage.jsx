@@ -39,8 +39,8 @@ function validate(tab, form) {
     errors.email = 'Enter a valid email address'
   }
   if (tab === 'register') {
-    if (form.password.length < 8 || form.password.length > 72) {
-      errors.password = 'Password must be 8–72 characters'
+    if (form.password.length < 10 || form.password.length > 72) {
+      errors.password = 'Password must be 10–72 characters'
     }
     if (form.confirmPassword !== form.password) {
       errors.confirmPassword = 'Passwords do not match'

@@ -1,4 +1,4 @@
-// Security regression checks for the fixes in docs/THREAT_MODEL.md (SEC-001 to SEC-005).
+// Security regression checks for the fixes in docs/THREAT_MODEL.md (SEC-001 to SEC-005, SEC-007 to SEC-009).
 //
 // Starts its own copy of the API on port 5003 with the per-IP rate limits
 // switched ON for localhost (RATE_LIMIT_LOCALHOST=1), runs the checks, deletes
@@ -26,6 +26,16 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`)
 }
 
+// local database + JWT secret from server/.env (for setup that can't go through the API)
+const env = Object.fromEntries(
+  readFileSync(path.join(SERVER, '.env'), 'utf8')
+    .split('\n')
+    .filter((l) => /^[A-Z_]+=/.test(l))
+    .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
+)
+const serverRequire = createRequire(path.join(SERVER, 'package.json'))
+const pg = serverRequire('pg')
+
 const post = (p, body, headers = {}) =>
   fetch(API + p, {
     method: 'POST',
@@ -52,7 +62,7 @@ async function waitForServer() {
   throw new Error('API did not start on port ' + PORT)
 }
 
-const user = { username: `sec_${tag}`, email: `sec_${tag}@example.com`, password: 'password123' }
+const user = { username: `sec_${tag}`, email: `sec_${tag}@example.com`, password: 'Cl-test-7Hq2-wZp9' }
 
 try {
   await waitForServer()
@@ -89,11 +99,42 @@ try {
   const ratio = unknown / known
   check('Login timing: unknown email ≈ real email', ratio > 0.6 && ratio < 1.6, `avg ${Math.round(known / 5)} ms vs ${Math.round(unknown / 5)} ms`)
 
-  // SEC-002: register limit — 10 attempts per IP per hour; attempts 3–10 are invalid (no users created)
+  // SEC-007: password rules (register attempts 3 and 4)
+  const short = await post('/auth/register', { username: `sec3_${tag}`, email: `sec3_${tag}@example.com`, password: 'abcdefgh9' })
+  check('Password: 9 characters → 400', short.status === 400 && /10–72/.test((await short.json()).fields?.password))
+  const pwned = await post('/auth/register', { username: `sec4_${tag}`, email: `sec4_${tag}@example.com`, password: 'password123' })
+  check('Password: breached "password123" → 400', pwned.status === 400 && /data breach/.test((await pwned.json()).fields?.password))
+
+  // SEC-002: register limit — 10 attempts per IP per hour; attempts 5–10 are invalid (no users created)
   const codes = []
-  for (let i = 3; i <= 11; i++) codes.push((await post('/auth/register', { username: 'x' })).status)
-  check('Register limit: attempts 3–10 allowed', codes.slice(0, 8).every((c) => c === 400), codes.join(' '))
-  check('Register limit: 11th attempt → 429', codes[8] === 429)
+  for (let i = 5; i <= 11; i++) codes.push((await post('/auth/register', { username: 'x' })).status)
+  check('Register limit: attempts 5–10 allowed', codes.slice(0, 6).every((c) => c === 400), codes.join(' '))
+  check('Register limit: 11th attempt → 429', codes[6] === 429)
+
+  // sign in for the movie checks below
+  const c = await (await post('/auth/login', { email: user.email, password: user.password })).json()
+  const auth = { Authorization: `Bearer ${c.token}` }
+
+  // SEC-009: title/poster/year come from TMDB, not from the request
+  const fake = await post('/movies', { tmdbId: 438631, title: 'Hacked title', posterPath: '/evil.jpg', releaseYear: 1900 }, auth)
+  const fakeMovie = (await fake.json()).movie
+  check('Add: stored title comes from TMDB', fake.status === 201 && fakeMovie?.title === 'Dune' && fakeMovie?.releaseYear === '2021', `${fake.status} ${fakeMovie?.title} ${fakeMovie?.releaseYear}`)
+  check('Add: poster comes from TMDB', fakeMovie?.posterPath !== '/evil.jpg' && /^\/\w+\.jpg$/.test(fakeMovie?.posterPath ?? ''))
+  const noSuch = await post('/movies', { tmdbId: 999999999 }, auth)
+  check('Add: unknown TMDB id → 400', noSuch.status === 400)
+
+  // SEC-008: per-user movie cap (fill the library straight in the database)
+  const db = new pg.Client({ connectionString: env.DATABASE_URL })
+  await db.connect()
+  await db.query(
+    `INSERT INTO user_movies (user_id, tmdb_id, title, status)
+     SELECT $1, 1000000 + g, 'filler ' || g, 'planning' FROM generate_series(1, 4999) g`,
+    [c.user.id]
+  )
+  await db.end()
+  const full = await post('/movies', { tmdbId: 27205 }, auth)
+  const fullBody = await full.json()
+  check('Cap: 5,001st movie → 403', full.status === 403 && /library is full/.test(fullBody.error), fullBody.error)
 
   // SEC-002: TMDB limit — 100 per IP per minute (unauthenticated calls: no TMDB quota used)
   const tmdb = []
@@ -121,13 +162,6 @@ try {
   server.kill()
   // clean up the users this script created
   try {
-    const env = Object.fromEntries(
-      readFileSync(path.join(SERVER, '.env'), 'utf8')
-        .split('\n')
-        .filter((l) => /^[A-Z_]+=/.test(l))
-        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
-    )
-    const pg = createRequire(path.join(SERVER, 'package.json'))('pg')
     const db = new pg.Client({ connectionString: env.DATABASE_URL })
     await db.connect()
     await db.query("DELETE FROM users WHERE username LIKE 'sec\\_%'")

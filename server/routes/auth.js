@@ -5,6 +5,7 @@ import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { query } from '../db/index.js'
 import { requireAuth } from '../middleware/auth.js'
 import { ipLimiter, maskEmail, securityLog } from '../lib/security.js'
+import { breachCount } from '../lib/passwords.js'
 
 const router = Router()
 
@@ -48,7 +49,7 @@ const EMAIL_TAKEN_MESSAGE =
   'Couldn’t create an account with these details. If you already have an account, sign in instead.'
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const MIN_PASSWORD = 8
+const MIN_PASSWORD = 10 // was 8 before SEC-007; older accounts keep their passwords
 const MAX_PASSWORD = 72 // bcrypt ignores bytes past 72
 
 function signToken(userId) {
@@ -84,6 +85,15 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     }
     if (Object.keys(errors).length) {
       return res.status(400).json({ error: 'Validation failed', fields: errors })
+    }
+
+    // Refuse passwords that already appear in public breach lists: attackers
+    // try those first. (If HIBP can't be reached, the sign-up goes ahead.)
+    const breaches = await breachCount(password)
+    if (breaches === null) securityLog('breach_check_unavailable', req)
+    if (breaches > 0) {
+      const message = 'This password has appeared in a data breach. Choose a different one.'
+      return res.status(400).json({ error: 'Validation failed', fields: { password: message } })
     }
 
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS)

@@ -23,7 +23,7 @@
                   "pm.environment.set(\"email_a\", \"pm_a_\" + id + \"@example.com\");",
                   "pm.environment.set(\"username_b\", \"pm_b_\" + id);",
                   "pm.environment.set(\"email_b\", \"pm_b_\" + id + \"@example.com\");",
-                  "pm.environment.set(\"password\", \"password123\");"
+                  "pm.environment.set(\"password\", \"Cl-test-7Hq2-wZp9\");"
                 ]
               }
             },
@@ -239,7 +239,7 @@
           }
         },
         {
-          "name": "Register – password 7 chars → 400",
+          "name": "Register – password 9 chars → 400",
           "event": [
             {
               "listen": "test",
@@ -272,7 +272,51 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"pm_bad_{{run_id}}\",\n  \"email\": \"pm_bad_{{run_id}}@example.com\",\n  \"password\": \"short12\"\n}",
+              "raw": "{\n  \"username\": \"pm_bad_{{run_id}}\",\n  \"email\": \"pm_bad_{{run_id}}@example.com\",\n  \"password\": \"abcdefgh9\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Register – breached password \"password123\" → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Error points at the 'password' field\", () => pm.expect(pm.response.json().fields).to.have.property(\"password\"));",
+                  "pm.test(\"Says it was in a data breach\", () => pm.expect(pm.response.json().fields.password).to.include(\"data breach\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"pm_bad_{{run_id}}\",\n  \"email\": \"pm_bad_{{run_id}}@example.com\",\n  \"password\": \"password123\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -928,6 +972,7 @@
                 "exec": [
                   "pm.test(\"Status is 201\", () => pm.response.to.have.status(201));",
                   "const m = pm.response.json().movie;",
+                  "pm.test(\"Title and year come from TMDB, not the request\", () => { pm.expect(m.title).to.eql(\"Interstellar\"); pm.expect(m.releaseYear).to.eql(\"2014\"); });",
                   "pm.test(\"Saved as planning\", () => pm.expect(m.status).to.eql(\"planning\"));",
                   "pm.test(\"completedAt is empty\", () => pm.expect(m.completedAt).to.be.null);",
                   "pm.environment.set(\"movie_id\", m.id);"
@@ -958,7 +1003,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"tmdbId\": 157336,\n  \"title\": \"Interstellar\",\n  \"releaseYear\": \"2014\",\n  \"status\": \"planning\"\n}",
+              "raw": "{\n  \"tmdbId\": 157336,\n  \"title\": \"Not Interstellar\",\n  \"releaseYear\": \"1900\",\n  \"status\": \"planning\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1096,6 +1141,52 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Inception\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add unknown TMDB id → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Error points at the 'tmdbId' field\", () => pm.expect(pm.response.json().fields).to.have.property(\"tmdbId\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/movies",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "movies"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tmdbId\": 999999999\n}",
               "options": {
                 "raw": {
                   "language": "json"

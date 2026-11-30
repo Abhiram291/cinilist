@@ -415,6 +415,9 @@ Found through the threat model (`docs/THREAT_MODEL.md`, 30 Nov 2026) and confirm
 | [SEC-003](#sec-003) | Missing security headers: server fingerprint, no CSP, no anti-framing | Medium | E1, E2, I6 | Fixed |
 | [SEC-004](#sec-004) | Website depends on a `react-router` version with 2 known moderate vulnerabilities | Low | T6 | Fixed |
 | [SEC-005](#sec-005) | No security logging, so attacks would go unnoticed | Medium | R1 | Fixed |
+| [SEC-007](#sec-007) | Weak and breached passwords accepted | Medium | S2 | Fixed (new sign-ups) |
+| [SEC-008](#sec-008) | No limit on movies per user (database can be filled) | Low | D3 | Fixed |
+| [SEC-009](#sec-009) | Movie titles taken from the browser, not TMDB | Low | T4 | Fixed |
 
 ---
 
@@ -536,6 +539,59 @@ Each line has the time, IP, method and path. Emails are **masked** (`ab***@examp
 **Verification:** security checks confirm all four main events are logged, emails are masked, and no password appears in the logs.
 
 **Limitation:** Render's free plan keeps logs only for a short time and there are no alerts; checking is manual.
+
+---
+
+<a id="sec-007"></a>
+## SEC-007 — Weak and breached passwords accepted
+
+| | |
+|---|---|
+| **Severity** | Medium — `password123` (11 characters) was accepted; it appears in millions of breaches and is among the first an attacker tries |
+| **Area** | `server/lib/passwords.js`, `server/routes/auth.js`, `client/src/pages/LandingPage.jsx` |
+| **Found by** | Threat model (S2) |
+
+**Fix:**
+- Minimum length **10** (was 8), on the server and in the form.
+- New passwords are checked against **Have I Been Pwned** using its k-anonymity API: only the first 5 characters of the password's SHA-1 hash are sent, never the password. If it's in the list → `400` *"This password has appeared in a data breach. Choose a different one."*
+- If HIBP can't be reached, the sign-up goes ahead (logged as `breach_check_unavailable`) so an outage doesn't block new users.
+- Existing accounts keep their passwords.
+
+**Verification:** security checks, API script, Postman and Playwright: 9-character → 400; `password123` → 400 with the breach message. All test suites now use a non-breached test password.
+
+---
+
+<a id="sec-008"></a>
+## SEC-008 — No limit on movies per user
+
+| | |
+|---|---|
+| **Severity** | Low — a script could add rows until Neon's free 1 GB is full, which stops writes for everyone |
+| **Area** | `server/routes/movies.js` |
+| **Found by** | Threat model (D3) |
+
+**Fix:** adding a movie when the user already has **5,000** → `403` *"Your library is full (5,000 movies). Remove some to add more."*
+
+**Verification:** security checks fill a test library to 5,000 directly in the database; the next add → 403.
+
+---
+
+<a id="sec-009"></a>
+## SEC-009 — Movie titles taken from the browser, not TMDB
+
+| | |
+|---|---|
+| **Severity** | Low today (only the owner sees their list); would become stored XSS / defacement if lists are ever shared |
+| **Area** | `server/routes/movies.js`, `server/lib/tmdb.js` (shared TMDB client moved out of `routes/tmdb.js`) |
+| **Found by** | Threat model (T4), confirmed locally (`<img onerror=…>` saved as a title) |
+
+**Steps to reproduce (before):** `POST /api/movies {"tmdbId": 438631, "title": "Hacked title"}` → saved as "Hacked title".
+
+**Fix:** the server looks up the `tmdbId` on TMDB and stores TMDB's title, poster and year; those fields in the request are ignored. Unknown id → `400`.
+
+**Verification:** security checks: the request above saves **"Dune" (2021)** with TMDB's poster; id 999999999 → 400. Postman: adding Interstellar as "Not Interstellar" (1900) saves "Interstellar" (2014).
+
+**Trade-off:** one extra TMDB call per add (about 0.2–1 s).
 
 ---
 

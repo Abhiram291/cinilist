@@ -1,11 +1,12 @@
 # Cinilist — Threat Model
 
-**Version:** 1.1 · **Date:** 30 Nov 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.3)
+**Version:** 1.2 · **Date:** 30 Nov 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.3)
 
 | Version | Change |
 |---|---|
 | 1.0 | First model: 30+ threats, 4 confirmed by local testing |
 | 1.1 | Fixes SEC-001 to SEC-005 applied and verified; 2FA on GitHub and Vercel; Dependabot and secret scanning on. Statuses below updated |
+| 1.2 | SEC-007 to SEC-009: password rules (S2), movie cap (D3), titles from TMDB (T4). S4 (real logout) to be redone as access + refresh tokens; I4 (DB role) deferred |
 **Method:** data-flow diagram + STRIDE, with each threat rated by likelihood × impact. Several threats were **confirmed by testing the local API** (marked ✔ *confirmed*); nothing was attacked on the live site.
 
 **How to use this document:** it answers *"what could go wrong, and how bad would it be?"* The **Open risks** list (§7) is the work queue, and the **Test plan** (§8) is what to try next. Findings that turn out real get a `SEC-` entry in `BUG_LOG.md`.
@@ -107,9 +108,9 @@
 | ID | Threat | Controls today | L | I | Risk | Status |
 |---|---|---|---|---|---|---|
 | S1 | **Password guessing** against one account | Login rate limit (10 / 15 min per email+IP) | M | H | **Medium** | ⚠️ Limit is per IP: a botnet with many IPs is not slowed; counts reset when Render restarts |
-| S2 | **Credential stuffing** (passwords leaked from other sites) | Rate limit per email; bcrypt | M | H | **Medium** | ⚠️ No check against known-breached passwords; minimum length only 8 |
+| S2 | **Credential stuffing** (passwords leaked from other sites) | Rate limit per email; bcrypt | M | H | **Medium** | ✅ **SEC-007:** minimum 10 characters; breached passwords refused (HIBP) |
 | S3 | **Forged JWT** (e.g. `alg: none`, guessed secret) | HS256 with a 64-char random secret; `alg: none` rejected ✔ *confirmed* | L | H | Low | ✅ |
-| S4 | **Stolen JWT** reused (via XSS, shared computer, malware) | 7-day expiry | M | M | **Medium** | ❌ Token is in `localStorage` (readable by any script on the page); **logout does not invalidate it** — the old token still works ✔ *confirmed* |
+| S4 | **Stolen JWT** reused (via XSS, shared computer, malware) | 7-day expiry | M | M | **Medium** | ❌ Token is in `localStorage` (readable by any script on the page); **logout does not invalidate it** — the old token still works ✔ *confirmed*. Planned: access + refresh tokens (§7 #5) |
 | S5 | **Hosting account takeover** (GitHub/Vercel/Render/Neon) | Unknown | L | H | Low | ✅ **2FA on GitHub and Vercel** (30 Nov); Render and Neon sign in through GitHub |
 
 ### T — Tampering (changing data you shouldn't)
@@ -119,7 +120,7 @@
 | T1 | **SQL injection** in any field | All queries parameterised (`$1, $2…`); dynamic SQL only joins fixed column names | L | H | Low | ✅ (to confirm with payload tests, §8) |
 | T2 | **Edit/delete another user's movie (IDOR)** | `AND user_id = $2` on every update/delete; 404 if not yours | L | H | Low | ✅ Covered by Postman "Cross-user isolation" |
 | T3 | **Mass assignment**: sending `user_id`, `completed_at`, `id` in the body | Only whitelisted fields are read | L | M | Low | ✅ (to confirm, §8) |
-| T4 | **Fake movie data**: any `title` text is accepted, not checked against TMDB | Length ≤ 255; React shows it as plain text | M | L | Low | ⚠️ ✔ *confirmed* (`<img onerror=…>` stored as a title). Only the user's own list shows it, so today it's **self-XSS at worst**; becomes **stored XSS** the day lists are shared |
+| T4 | **Fake movie data**: any `title` text is accepted, not checked against TMDB | Length ≤ 255; React shows it as plain text | M | L | Low | ⚠️ ✔ *confirmed* (`<img onerror=…>` stored as a title). Only the user's own list shows it, so today it's **self-XSS at worst**; becomes **stored XSS** the day lists are shared. ✅ **SEC-009:** title, poster and year now come from TMDB |
 | T5 | **Malicious code pushed to GitHub** → auto-deployed | Only the owner can push; GitHub 2FA; secret scanning + push protection | L | H | Low | ⚠️ Branch protection off (single developer) |
 | T6 | **Compromised npm package** (supply chain) | `npm ci` with lockfiles; **Dependabot alerts** on | L | H | Low | ✅ `react-router` upgraded to v7 (SEC-004); `npm audit` 0 / 0 |
 
@@ -148,7 +149,7 @@
 |---|---|---|---|---|---|---|
 | D1 | **Mass sign-ups** (spam accounts) | 10 sign-up attempts per IP per hour (SEC-002) | L | M | Low | ✅ 11th attempt → 429 |
 | D2 | **CPU exhaustion via bcrypt** (each register/login costs ~0.25 s of CPU) | Register limit per IP; login limit per email+IP | M | M | **Medium** | ⚠️ Sign-ups now capped; login across **many different emails** from one IP is still unlimited (login now always runs bcrypt, by design of SEC-001) |
-| D3 | **Storage exhaustion** (Neon free 0.5 GB): unlimited movies per user × unlimited users | Review ≤ 2,000 chars; JSON ≤ 100 kB | L | M | Low–Medium | ❌ No per-user cap |
+| D3 | **Storage exhaustion** (Neon free 0.5 GB): unlimited movies per user × unlimited users | Review ≤ 2,000 chars; JSON ≤ 100 kB | L | M | Low–Medium | ✅ **SEC-008:** 5,000 movies per user |
 | D4 | **TMDB quota abuse** through our proxy, getting the key throttled or banned | Requires an account; 100 requests per IP per minute (SEC-002) | L | M | Low | ✅ |
 | D5 | **Data loss** (accidental delete, bad migration) | Neon's built-in restore window | L | H | Medium | 🔍 Check Neon's restore period; no exported backups |
 
@@ -171,13 +172,13 @@
 | ~~2~~ | ✅ **Email enumeration** | I1, I2 | **Done (SEC-001).** Remaining: a successful sign-up reveals a free email → email verification (later) |
 | ~~3~~ | ✅ **Sign-up abuse & TMDB abuse** | D1, D4 | **Done (SEC-002).** Remaining (D2): a per-IP cap on logins across many emails |
 | ~~4~~ | ✅ **Missing security headers** | E1, E2, I6 | **Done (SEC-003)** |
-| 5 | **Token theft / no real logout** | S4 | Shorter expiry (e.g. 1 day) and a `token_version` on users to revoke on logout/password change; longer-term, HTTP-only cookie |
+| 5 | **Token theft / no real logout** | S4 | **Next:** short-lived access token (~15 min, in memory) + rotating refresh token in an HTTP-only cookie, revoked on logout; API proxied through Vercel (`/api`) so the cookie is first-party (Safari blocks cross-site cookies). Will be SEC-006 |
 | ~~6~~ | ✅ **No security logging** | R1 | **Done (SEC-005).** Remaining: alerts / longer retention |
 | ~~7~~ | ✅ **Vulnerable dependency** | T6 | **Done (SEC-004)**; Dependabot on |
-| 8 | **Over-privileged DB role** | I4 | Separate Neon role for the app with only `SELECT/INSERT/UPDATE/DELETE` on the two tables |
-| 9 | **Weak password policy** | S2 | Minimum 10–12 characters and/or block known-breached passwords |
-| 10 | **Unverified movie titles** | T4 | Fill title/poster from TMDB on the server, or keep output escaping (must stay true if sharing is added) |
-| 11 | **Backups & quotas** | D3, D5 | Confirm Neon restore window; occasional `pg_dump`; per-user movie cap (e.g. 5,000) |
+| 8 | **Over-privileged DB role** | I4 | Separate Neon role for the app with only `SELECT/INSERT/UPDATE/DELETE` on the two tables. **Deferred (30 Nov)** |
+| ~~9~~ | ✅ **Weak password policy** | S2 | **Done (SEC-007):** 10+ characters, breached passwords refused (new sign-ups only) |
+| ~~10~~ | ✅ **Unverified movie titles** | T4 | **Done (SEC-009):** title, poster and year come from TMDB |
+| 11 | **Backups & quotas** | D3, D5 | **Cap done (SEC-008):** 5,000 movies per user. Remaining: confirm Neon restore window; occasional `pg_dump` |
 
 ---
 

@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.3 (MVP, as built and live at https://cinilist.vercel.app)
+**Version:** 1.4 (MVP, as built and live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -15,6 +15,7 @@
 | 1.1 | Updated to match the built application. Every change is listed below. |
 | 1.2 | Launch readiness (27 Nov 2026): sign-in rate limit, TMDB attribution, phone and touch-screen layouts. Listed under *Changes in v1.2*. |
 | 1.3 | Security hardening (30 Nov 2026) from the threat model (`docs/THREAT_MODEL.md`). Listed under *Changes in v1.3*. |
+| 1.4 | Security hardening part 2 (30 Nov 2026): stronger passwords, per-user movie cap, titles from TMDB (SEC-007 to SEC-009). Rows 28–30. |
 
 ### Changes from v1.0
 
@@ -56,6 +57,9 @@
 | 24 | 4 Security headers | Not specified | API: `helmet`. Website (`vercel.json`): Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` | Browser-side protection against XSS and clickjacking (SEC-003) |
 | 25 | 4 Dependencies | `react-router-dom` 6 | `react-router-dom` **7.18.7** | v6 has 2 known moderate advisories with no v6 fix (SEC-004) |
 | 26 | 7 Logging | Not specified | `[security]` JSON log lines for failed logins, rate limits, bad tokens and server errors; emails masked, no passwords or tokens | Detect attacks (SEC-005) |
+| 28 | 3.1 Register | Password 8–72 characters | Password **10–72** characters and **not in the Have I Been Pwned breach list** (checked with the k-anonymity API: only 5 characters of the SHA-1 hash leave the server). Existing accounts keep their passwords | Weak and leaked passwords (SEC-007) |
+| 29 | 6.2 Movies | No limit | At most **5,000 movies per user** → `403` "Your library is full…" | One account could fill the free 1 GB database (SEC-008) |
+| 30 | 6.2 Movies | `title`, `posterPath`, `releaseYear` taken from the request | The server looks up `tmdbId` on TMDB and stores TMDB's title, poster and year; those fields in the request are ignored. Unknown id → `400` | Any text could be saved as a title (SEC-009) |
 
 ---
 
@@ -126,7 +130,7 @@
 ### 3.1 Landing & Authentication (`/`)
 - **Landing Page (`LandingPage.jsx`):**
   - Displays the Cinilist value proposition with a tabbed **Sign In** / **Register** card.
-  - **Register Form:** Requires `username` (**3–30 characters: letters, numbers, underscores**; unique **regardless of case**, so "Bob" and "bob" can't both exist), `email` (valid format, unique, stored lowercase), `password` (8–72 characters), and **Confirm Password** (must match).
+  - **Register Form:** Requires `username` (**3–30 characters: letters, numbers, underscores**; unique **regardless of case**, so "Bob" and "bob" can't both exist), `email` (valid format, unique, stored lowercase), `password` (10–72 characters, and not a password known from data breaches), and **Confirm Password** (must match).
   - **Sign In Form:** Accepts `email` (case-insensitive) and `password`.
   - **Validation & Feedback:** Clear inline errors in `#DFA86A` for invalid fields, duplicate accounts, or wrong credentials, without page reloads. Wrong password and unknown email show the **same** generic message.
   - **Brute-force protection:** after 10 wrong passwords for one email from one IP within 15 minutes, sign-in is refused with *"Too many failed sign-in attempts. Try again in 15 minutes."* until the window passes.
@@ -318,7 +322,7 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 | Method | Endpoint | Body / Params | Success Response | Error Codes |
 |---|---|---|---|---|
 | `GET` | `/api/movies` | Optional `?status=completed` | `200 OK { movies: [...] }` | `400` Invalid status, `401` |
-| `POST` | `/api/movies` | `{ tmdbId, title, posterPath?, releaseYear?, status?, rating?, review? }` (status defaults to `planning`) | `201 Created { movie }` | `400` Invalid fields, `401`, `409` Movie already in user's list |
+| `POST` | `/api/movies` | `{ tmdbId, status?, rating?, review? }` (status defaults to `planning`; title, poster and year are fetched from TMDB) | `201 Created { movie }` | `400` Invalid fields or unknown TMDB id, `401`, `403` Library full (5,000), `409` Movie already in user's list |
 | `PATCH` | `/api/movies/:id` | `{ status?, rating?, review? }` | `200 OK { movie }` | `400` Validation error, `401`, `404` Not found **or not owned by this user** |
 | `DELETE` | `/api/movies/:id` | Path param `id` (UUID) | `204 No Content` | `401`, `404` Not found **or not owned by this user** |
 
@@ -347,7 +351,7 @@ Run in the Postman app (**Run collection**) or from a terminal:
 `npx newman run Cinilist.postman_collection.json -e Cinilist-local.postman_environment.json`
 
 ### 7.2 End-to-End Browser Testing (Playwright) — `tests/`
-1. **`auth.spec.js`** (14 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected; after 10 wrong passwords even the right one is refused (`429`).
+1. **`auth.spec.js`** (16 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected; after 10 wrong passwords even the right one is refused (`429`); 9-character and breached passwords refused.
 2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
 3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
 4. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
@@ -355,7 +359,7 @@ Run in the Postman app (**Run collection**) or from a terminal:
 Run with `cd tests && npx playwright test` (starts the API and client if needed).
 
 ### 7.3 Security regression checks — `tests/security/`
-`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 19 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
+`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 25 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, titles from TMDB, the 5,000-movie cap, and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
 
 All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) are checked by hand: Chrome device emulation (375 × 812), then a real phone on the same Wi-Fi as the dev machine before pushing.
 
