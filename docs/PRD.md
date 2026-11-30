@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.2 (MVP, as built and live at https://cinilist.vercel.app)
+**Version:** 1.3 (MVP, as built and live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -14,6 +14,7 @@
 | 1.0 | Original MVP specification. |
 | 1.1 | Updated to match the built application. Every change is listed below. |
 | 1.2 | Launch readiness (27 Nov 2026): sign-in rate limit, TMDB attribution, phone and touch-screen layouts. Listed under *Changes in v1.2*. |
+| 1.3 | Security hardening (30 Nov 2026) from the threat model (`docs/THREAT_MODEL.md`). Listed under *Changes in v1.3*. |
 
 ### Changes from v1.0
 
@@ -44,6 +45,17 @@
 | 18 | 3.1 / 3.2 Attribution | Not mentioned | A TMDB credit ("This product uses the TMDB API but is not endorsed or certified by TMDB", linking to themoviedb.org) under the sign-in card and at the bottom of Home (`TmdbCredit.jsx`) | Required by TMDB's API terms of use |
 | 19 | 2.4 Responsive layout | Desktop layout only | Layout rules for phones and touch screens (new §2.4) | The site is shared with friends who use phones and iPads (see BUG-010, BUG-011, BUG-013) |
 | 20 | 3.2 Quick action | **✓ Mark watched** on My List cards | Shown on **hover** only, so **not available on touch screens**; there, status is changed in the movie modal | The always-visible bar covered posters on touch screens (see BUG-012) |
+
+### Changes in v1.3
+
+| # | Section | v1.2 said | v1.3 (as built) | Why |
+|---|---|---|---|---|
+| 21 | 3.1 / 6.1 Register | Duplicate email → `409 "That email is already taken"` with `fields.email` | Duplicate email → `409` with a neutral message (*"Couldn't create an account with these details. If you already have an account, sign in instead."*), no `fields.email`. Duplicate **username** unchanged | Don't reveal who has an account (SEC-001) |
+| 22 | 6.1 Login | Unknown email answered instantly | Unknown emails are checked against a dummy bcrypt hash, so all failed logins take the same time | Timing leaked which emails are registered (SEC-001) |
+| 23 | 6.1 / 6.2 Rate limits | Login only | Also `register`: 10 attempts per IP per hour; `/api/tmdb/*`: 100 requests per IP per minute → `429` | Spam sign-ups, CPU and TMDB quota abuse (SEC-002) |
+| 24 | 4 Security headers | Not specified | API: `helmet`. Website (`vercel.json`): Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` | Browser-side protection against XSS and clickjacking (SEC-003) |
+| 25 | 4 Dependencies | `react-router-dom` 6 | `react-router-dom` **7.18.7** | v6 has 2 known moderate advisories with no v6 fix (SEC-004) |
+| 26 | 7 Logging | Not specified | `[security]` JSON log lines for failed logins, rate limits, bad tokens and server errors; emails masked, no passwords or tokens | Detect attacks (SEC-005) |
 
 ---
 
@@ -288,7 +300,7 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 
 | Method | Endpoint | Body / Params | Success Response | Error Codes |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | `{ username, email, password }` | `201 Created { token, user }` | `400` Validation error, `409` Duplicate email/username |
+| `POST` | `/api/auth/register` | `{ username, email, password }` | `201 Created { token, user }` | `400` Validation error, `409` Duplicate username (named) or email (neutral message), `429` More than 10 attempts per IP per hour |
 | `POST` | `/api/auth/login` | `{ email, password }` | `200 OK { token, user }` | `400` Missing fields, `401` Invalid credentials, `429` Too many failed sign-in attempts (10 per email + IP per 15 min) |
 | `GET` | `/api/auth/me` | Header: `Bearer <token>` | `200 OK { user }` | `401` Missing/expired/invalid token |
 
@@ -342,6 +354,9 @@ Run in the Postman app (**Run collection**) or from a terminal:
 
 Run with `cd tests && npx playwright test` (starts the API and client if needed).
 
+### 7.3 Security regression checks — `tests/security/`
+`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 19 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
+
 All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) are checked by hand: Chrome device emulation (375 × 812), then a real phone on the same Wi-Fi as the dev machine before pushing.
 
 ---
@@ -355,3 +370,4 @@ All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) ar
 | 3 | **Movie Library CRUD & Stacked Home Rows:** `user_movies` table, `/api/movies` endpoints, `HomePage.jsx` with **Recently Watched**, **My List** and Watching/Dropped filters. | ✅ Done |
 | 4 | **Ratings, Reviews & Full E2E Suite:** `MovieModal.jsx` (status transitions, `1–10` ratings, reviews); full Postman collection (49/49, 87/87) and Playwright suite (21/21, now 22/22); bugs logged with reproduction steps and root causes in `docs/BUG_LOG.md`. | ✅ Done |
 | 5 | **Launch & Sharing:** deployed (Neon + Render + Vercel); sign-in rate limit; TMDB attribution; phone and touch-screen layouts; secrets rotated after exposure. Live at https://cinilist.vercel.app. | ✅ Done (27 Nov 2026) |
+| 6 | **Security hardening:** threat model (STRIDE), 2FA on accounts, Dependabot and secret scanning, SEC-001 to SEC-005 fixed (enumeration, rate limits, security headers, dependency update, security logging) with 19 regression checks. | ✅ Done (30 Nov 2026) |

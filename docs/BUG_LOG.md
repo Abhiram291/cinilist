@@ -404,6 +404,141 @@ The original casing is still stored and shown. No server change was needed: the 
 
 ---
 
+## Security findings (SEC)
+
+Found through the threat model (`docs/THREAT_MODEL.md`, 30 Nov 2026) and confirmed by testing the **local** API. Fixed and verified on 30 Nov 2026. Regression checks: `node tests/security/security-checks.mjs` (19 checks).
+
+| ID | Title | Severity | Threats | Status |
+|---|---|---|---|---|
+| [SEC-001](#sec-001) | Anyone can check whether an email has an account (register message + login timing) | Medium | I1, I2 | Fixed (residual risk noted) |
+| [SEC-002](#sec-002) | No rate limit on sign-up or on the TMDB proxy | Medium | D1, D2, D4 | Fixed |
+| [SEC-003](#sec-003) | Missing security headers: server fingerprint, no CSP, no anti-framing | Medium | E1, E2, I6 | Fixed |
+| [SEC-004](#sec-004) | Website depends on a `react-router` version with 2 known moderate vulnerabilities | Low | T6 | Fixed |
+| [SEC-005](#sec-005) | No security logging, so attacks would go unnoticed | Medium | R1 | Fixed |
+
+---
+
+<a id="sec-001"></a>
+## SEC-001 — Anyone can check whether an email has an account
+
+| | |
+|---|---|
+| **Severity** | Medium — reveals who uses Cinilist; helps targeted phishing and password guessing |
+| **Area** | `server/routes/auth.js` (register, login) |
+| **Found by** | Threat model (I1, I2), confirmed by test |
+
+**Steps to reproduce**
+1. `POST /api/auth/register` with an email that already has an account (any new username).
+2. `POST /api/auth/login` five times with a real email + wrong password, then five times with an unknown email; time each request.
+
+**Expected:** Neither the message nor the timing tells you whether the email is registered.
+
+**Actual**
+1. Register answered **"That email is already taken"** with `fields.email`.
+2. Login took **~271 ms** for a real email and **~1 ms** for an unknown one. The error message was identical, but bcrypt only ran when the user existed.
+
+**Root cause:** A specific duplicate-email message; and `user && bcrypt.compare(...)` skipped the slow hash check for unknown emails.
+
+**Fix**
+- Register: a duplicate email now returns `409` with a neutral message, *"Couldn't create an account with these details. If you already have an account, sign in instead."*, and no `fields.email`. (A taken **username** is still named; usernames aren't secret.)
+- Login: unknown emails are compared against a dummy bcrypt hash made at start-up, so both paths take the same time.
+
+**Residual risk (accepted):** a *successful* sign-up still shows the email was free. Fully hiding this needs email verification ("check your inbox" for every sign-up). SEC-002 limits these attempts to 10 per IP per hour.
+
+**Verification**
+- Security checks: duplicate-email message is generic; login timing **279 ms vs 286 ms** (ratio within 0.6–1.6).
+- Playwright *"duplicate email is rejected without revealing the email is registered"*; Postman *"Generic message: does not say the email is registered"*.
+
+---
+
+<a id="sec-002"></a>
+## SEC-002 — No rate limit on sign-up or on the TMDB proxy
+
+| | |
+|---|---|
+| **Severity** | Medium — spam accounts, CPU exhaustion (each sign-up runs bcrypt on a small free instance), and one client can use up the shared TMDB quota |
+| **Area** | `server/routes/auth.js`, `server/routes/tmdb.js`, `server/lib/security.js` |
+| **Found by** | Threat model (D1, D2, D4), confirmed by test |
+
+**Steps to reproduce:** send 12 `POST /api/auth/register` requests in a row from one IP (or 100+ `GET /api/tmdb/...` requests).
+
+**Expected:** after a sensible number, `429 Too Many Requests`.
+
+**Actual:** all 12 sign-ups returned `201`; TMDB calls were unlimited.
+
+**Fix:** per-IP limits with `express-rate-limit`:
+- `POST /api/auth/register`: **10 attempts per IP per hour** → *"Too many sign-up attempts from this network. Try again in an hour."*
+- `/api/tmdb/*`: **100 requests per IP per minute** (checked before authentication) → *"Too many searches. Wait a minute and try again."*
+- Localhost is exempt so the test suites (which create many users) keep working; `RATE_LIMIT_LOCALHOST=1` turns the limits on locally for testing. On Render every request has a real client IP.
+- The login limit (BUG-009) is unchanged.
+
+**Verification:** security checks: register attempts 1–10 allowed, 11th → `429`; TMDB calls 1–100 allowed, 101st → `429`.
+
+---
+
+<a id="sec-003"></a>
+## SEC-003 — Missing security headers
+
+| | |
+|---|---|
+| **Severity** | Medium — not a hole by itself, but removes the browser's safety nets: an XSS bug could read the login token from `localStorage`, and the site could be framed for clickjacking |
+| **Area** | `server/index.js` (API), `client/vercel.json` (website) |
+| **Found by** | Baseline check + threat model (E1, E2, I6) |
+
+**Actual (before):** the API sent `X-Powered-By: Express` and no protective headers; the website had HSTS but no `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options` or `Referrer-Policy`.
+
+**Fix**
+- API: `helmet()` — removes `X-Powered-By`, adds `X-Content-Type-Options: nosniff`, `X-Frame-Options`, a strict CSP for JSON responses, HSTS and related headers.
+- Website (`vercel.json`): a **Content-Security-Policy** allowing scripts only from the site itself, styles from the site and Google Fonts, fonts from Google Fonts, images from the site and `image.tmdb.org`, and network calls only to the site and `cinilist-api.onrender.com`; no plugins, no framing (`frame-ancestors 'none'`), `upgrade-insecure-requests`. Plus `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` that turns off camera, microphone, location and payments.
+
+**Verification**
+- Security checks: no `X-Powered-By`; `nosniff`, `X-Frame-Options` and CSP present; CORS still allows the website.
+- The production build was served locally **with the exact `vercel.json` headers**: sign-up, fonts, search (18/18 posters), add, movie window and backdrop all worked with **no CSP violations**, and an injected test `<script>` was **blocked**.
+
+---
+
+<a id="sec-004"></a>
+## SEC-004 — `react-router` version with known vulnerabilities
+
+| | |
+|---|---|
+| **Severity** | Low — the two advisories (open redirect via backslash in `<Link>`/`useNavigate`; constructor injection in SSR hydration) don't match how Cinilist uses the router (fixed navigation paths, no server rendering), but they were publicly known |
+| **Area** | `client/package.json` |
+| **Found by** | `npm audit` (2 moderate), threat model T6 |
+
+**Fix:** upgraded `react-router-dom` **6.30.6 → 7.18.7**. No patched v6 exists. Cinilist only uses `BrowserRouter`, `Routes`, `Route`, `Navigate` and `useNavigate`, which work the same in v7.
+
+**Verification:** `npm audit` → 0 vulnerabilities; production build OK; Playwright 22/22.
+
+---
+
+<a id="sec-005"></a>
+## SEC-005 — No security logging
+
+| | |
+|---|---|
+| **Severity** | Medium — password guessing, spam sign-ups or forged tokens would leave no trace |
+| **Area** | `server/lib/security.js`, `server/routes/auth.js`, `server/middleware/auth.js`, `server/index.js` |
+| **Found by** | Threat model (R1) |
+
+**Fix:** one JSON line per security event, prefixed `[security]` (search for it in Render → Logs):
+
+| Event | When |
+|---|---|
+| `login_failed` | Wrong email or password |
+| `register_email_taken` | Sign-up with an email that already has an account |
+| `rate_limited` | Any limiter blocks a request (`limiter`: login / register / tmdb) |
+| `token_invalid` / `token_expired` | A request with a bad, forged or expired token |
+| `server_error` | Any 500 |
+
+Each line has the time, IP, method and path. Emails are **masked** (`ab***@example.com`); passwords and tokens are **never** logged.
+
+**Verification:** security checks confirm all four main events are logged, emails are masked, and no password appears in the logs.
+
+**Limitation:** Render's free plan keeps logs only for a short time and there are no alerts; checking is manual.
+
+---
+
 ## Investigated — not bugs
 
 | Report | Finding |

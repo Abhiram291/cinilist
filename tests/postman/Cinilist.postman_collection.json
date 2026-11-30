@@ -118,7 +118,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 409\", () => pm.response.to.have.status(409));",
-                  "pm.test(\"Error points at the 'email' field\", () => pm.expect(pm.response.json().fields).to.have.property(\"email\"));"
+                  "pm.test(\"Generic message: does not say the email is registered\", () => { const b = pm.response.json(); pm.expect(b.error).to.not.match(/email is already taken/i); pm.expect(b.fields || {}).to.not.have.property(\"email\"); });"
                 ]
               }
             }

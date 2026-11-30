@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { query } from '../db/index.js'
 import { requireAuth } from '../middleware/auth.js'
+import { ipLimiter, maskEmail, securityLog } from '../lib/security.js'
 
 const router = Router()
 
@@ -19,10 +20,32 @@ const loginLimiter = rateLimit({
     `${ipKeyGenerator(req.ip)}:${String(req.body?.email ?? '').trim().toLowerCase()}`,
   requestWasSuccessful: (req, res) => res.statusCode !== 401,
   skipSuccessfulRequests: true,
-  message: { error: 'Too many failed sign-in attempts. Try again in 15 minutes.' },
+  handler: (req, res) => {
+    securityLog('rate_limited', req, { limiter: 'login', email: maskEmail(req.body?.email) })
+    res.status(429).json({ error: 'Too many failed sign-in attempts. Try again in 15 minutes.' })
+  },
+})
+
+// Stops mass sign-ups (spam accounts, CPU spent on bcrypt, and checking many
+// emails through register): 10 attempts per IP per hour.
+const registerLimiter = ipLimiter({
+  name: 'register',
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  message: 'Too many sign-up attempts from this network. Try again in an hour.',
 })
 
 const SALT_ROUNDS = 12
+
+// Login compares against this when the email doesn't exist, so a wrong email
+// takes as long as a wrong password and timing can't reveal who has an account.
+const DUMMY_HASH = bcrypt.hashSync('cinilist-timing-equaliser', SALT_ROUNDS)
+
+// Same reply whether the email is taken or not quite right, so register can't be
+// used to look up whether someone has an account. (A successful sign-up still
+// shows the email was free; registerLimiter keeps that to 10 tries an hour.)
+const EMAIL_TAKEN_MESSAGE =
+  'Couldn’t create an account with these details. If you already have an account, sign in instead.'
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MIN_PASSWORD = 8
@@ -43,7 +66,7 @@ const publicUser = (row) => ({
 })
 
 // POST /api/auth/register  { username, email, password }
-router.post('/register', async (req, res, next) => {
+router.post('/register', registerLimiter, async (req, res, next) => {
   try {
     const username = String(req.body?.username ?? '').trim()
     const email = String(req.body?.email ?? '').trim().toLowerCase()
@@ -78,6 +101,10 @@ router.post('/register', async (req, res, next) => {
     // 23505 = unique_violation (username or email already taken)
     if (err.code === '23505') {
       const field = err.constraint?.includes('email') ? 'email' : 'username'
+      if (field === 'email') {
+        securityLog('register_email_taken', req, { email: maskEmail(req.body?.email) })
+        return res.status(409).json({ error: EMAIL_TAKEN_MESSAGE })
+      }
       return res.status(409).json({
         error: `That ${field} is already taken`,
         fields: { [field]: `That ${field} is already taken` },
@@ -105,8 +132,11 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 
     // Same message for "no such user" and "wrong password" so attackers
     // can't use this endpoint to discover which emails are registered.
-    const ok = user && (await bcrypt.compare(password, user.password_hash))
-    if (!ok) {
+    // Always run bcrypt (against a dummy hash if there's no such user), so both
+    // cases take the same time.
+    const ok = await bcrypt.compare(password, user?.password_hash ?? DUMMY_HASH)
+    if (!user || !ok) {
+      securityLog('login_failed', req, { email: maskEmail(email) })
       return res.status(401).json({ error: 'Invalid email or password' })
     }
 

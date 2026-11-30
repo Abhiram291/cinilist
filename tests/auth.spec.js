@@ -61,13 +61,15 @@ test.describe('Register', () => {
     await expect(page.getByText('Password must be 8–72 characters')).toBeVisible()
   })
 
-  test('duplicate email is rejected', async ({ page, request }) => {
+  test('duplicate email is rejected without revealing the email is registered', async ({ page, request }) => {
     const existing = newUser()
     await createUserViaApi(request, existing)
 
     await fillRegister(page, { ...newUser(), email: existing.email })
 
-    await expect(page.getByRole('alert')).toHaveText('That email is already taken')
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('If you already have an account, sign in instead')
+    await expect(alert).not.toContainText('email is already taken')
     await expect(page).toHaveURL(/\/$/)
   })
 

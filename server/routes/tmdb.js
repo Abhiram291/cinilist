@@ -1,7 +1,19 @@
 import { Router } from 'express'
 import { requireAuth } from '../middleware/auth.js'
+import { ipLimiter } from '../lib/security.js'
 
 const router = Router()
+
+// All users share one TMDB key, so cap each IP at 100 TMDB calls a minute
+// (normal browsing uses a handful) to stop one client exhausting it for everyone.
+router.use(
+  ipLimiter({
+    name: 'tmdb',
+    windowMs: 60 * 1000,
+    limit: 100,
+    message: 'Too many searches. Wait a minute and try again.',
+  })
+)
 router.use(requireAuth) // only signed-in users can spend our TMDB quota
 
 const TMDB_URL = 'https://api.themoviedb.org/3'

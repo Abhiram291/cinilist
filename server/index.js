@@ -1,9 +1,11 @@
 import express from 'express'
 import cors from 'cors'
+import helmet from 'helmet'
 import authRoutes from './routes/auth.js'
 import movieRoutes from './routes/movies.js'
 import tmdbRoutes from './routes/tmdb.js'
 import { pool } from './db/index.js'
+import { securityLog } from './lib/security.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('JWT_SECRET is not set. Copy .env.example to .env and fill it in.')
@@ -15,6 +17,10 @@ const app = express()
 // Render sits one proxy in front of the API, so read the visitor's real IP
 // from X-Forwarded-For (used by the login rate limiter).
 app.set('trust proxy', 1)
+
+// Security headers on every response (nosniff, no framing, strict CSP for the
+// JSON API, HSTS…) and no "X-Powered-By: Express" fingerprint.
+app.use(helmet())
 
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }))
 app.use(express.json({ limit: '100kb' }))
@@ -45,6 +51,7 @@ app.use((err, req, res, next) => {
     return res.status(err.status).json({ error: err.message })
   }
   console.error(err)
+  securityLog('server_error', req, { error: err.message })
   res.status(500).json({ error: 'Something went wrong' })
 })
 
