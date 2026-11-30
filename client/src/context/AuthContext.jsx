@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { api, refreshSession, setAccessToken, setOnSessionEnded } from '../api'
+import { api, refreshSession, setAccessToken, setOnSessionEnded, setOnWaking } from '../api'
 
 const AuthContext = createContext(null)
 
@@ -7,10 +7,13 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   // true while we check for an existing session (refresh cookie) on first load
   const [loading, setLoading] = useState(true)
+  // true while the free-plan API is waking up from sleep
+  const [waking, setWaking] = useState(false)
 
   useEffect(() => {
     // Session can't be renewed any more → back to the sign-in page.
     setOnSessionEnded(() => setUser(null))
+    setOnWaking(setWaking)
 
     // Tokens used to be kept in localStorage (before SEC-006); remove any leftover.
     try {
@@ -47,7 +50,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, waking, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   )

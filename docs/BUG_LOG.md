@@ -22,6 +22,7 @@ Each entry has reproduction steps, the root cause, the fix, and how the fix was 
 | [BUG-011](#bug-011) | "+ Add to My List" is squashed in search results on phones | Medium | Frontend / layout | Fixed |
 | [BUG-012](#bug-012) | "Mark watched" bar permanently covers posters on touch screens | Low | Frontend / touch | Fixed |
 | [BUG-013](#bug-013) | iPhone Safari zooms in when a text field is tapped | Low | Frontend / iOS | Fixed |
+| [BUG-014](#bug-014) | Sign-in fails with "Request failed (502)" after the site has been idle | High | Hosting / proxy | Fixed |
 
 Severity guide: **High** = a core feature fails or the app can't be deployed; **Medium** = blocks development or testing but users are unaffected; **Low** = confusing but has an easy workaround.
 
@@ -401,6 +402,36 @@ The original casing is still stored and shown. No server change was needed: the 
 **Fix:** These fields use 16 px on screens under 560 px (900 px for the sign-in page). Desktop sizes are unchanged.
 
 **Verification:** Computed font sizes in 375 px emulation are 16 px; checked on a real phone before pushing.
+
+---
+
+<a id="bug-014"></a>
+## BUG-014 — Sign-in fails with "Request failed (502)" after the site has been idle
+
+| | |
+|---|---|
+| **Severity** | High — the first visitor after a quiet spell couldn't sign in |
+| **Area** | Hosting (Render free plan + Vercel `/api` proxy), `client/src/api.js` |
+| **Found by** | Me, on the live site, the day SEC-006 went live |
+| **Environment** | Live site, https://cinilist.vercel.app |
+
+**Steps to reproduce:**
+1. Leave the site unused for 15+ minutes (Render's free plan puts the API to sleep).
+2. Open the site and sign in.
+
+**Expected:** a slow first sign-in while the API wakes up, then success. **Actual:** *"Request failed (502)"* straight away.
+
+**Root cause:** before SEC-006 the browser called Render directly, and Render **holds** a request to a sleeping service open until it has woken up. Since SEC-006 requests arrive through Vercel's proxy, and a sleeping Render answers those immediately with **502** (`x-render-routing: no-deploy`) instead of waiting. Calling Render directly woke it, and the proxy worked again.
+
+**Fix (`client/src/api.js`):**
+- On 502/503/504 (or no answer), the website **knocks** on `https://cinilist-api.onrender.com/api/health` directly (the one path open without the proxy secret), which wakes the API.
+- It then **retries** the request every 2–5 s for up to 90 s.
+- A **"Waking up the server…"** notice appears at the bottom of the page, and the sign-in button says the same. It disappears when the API answers.
+- CSP `connect-src` allows `https://cinilist-api.onrender.com` for that knock.
+
+**Verification:** production-like copy (built site + proxy) with the local API stopped, sign-in started, API restarted 8 s later: notice shown, button says waking, Render knocked, signed in once the API woke, notice gone. Chromium and WebKit (iPhone 15): **11/11**. Playwright 27/27.
+
+**Lesson:** a proxy changes more than addresses: it changed how the sleeping host behaves. Test after a long idle, not only when everything is warm.
 
 ---
 

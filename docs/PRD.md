@@ -16,7 +16,7 @@
 | 1.2 | Launch readiness (27 Nov 2026): sign-in rate limit, TMDB attribution, phone and touch-screen layouts. Listed under *Changes in v1.2*. |
 | 1.3 | Security hardening (30 Nov 2026) from the threat model (`docs/THREAT_MODEL.md`). Listed under *Changes in v1.3*. |
 | 1.4 | Security hardening part 2 (30 Nov 2026): stronger passwords, per-user movie cap, titles from TMDB (SEC-007 to SEC-009). Rows 28–30. |
-| 1.5 | Access + refresh tokens and the `/api` proxy through Vercel (SEC-006). Rows 31–34. |
+| 1.5 | Access + refresh tokens and the `/api` proxy through Vercel (SEC-006). Rows 31–35. |
 
 ### Changes from v1.0
 
@@ -65,6 +65,7 @@
 | 32 | 4 Architecture | Website calls `https://cinilist-api.onrender.com/api` directly | Website calls **`/api` on its own address**; Vercel passes it to Render and adds a secret header (`x-origin-secret`). With `PROXY_SECRET` set, the API refuses requests without it and takes the visitor IP from `X-Forwarded-For`. Locally Vite does the same | Safari blocks cookies between two sites; stops anyone skipping Vercel to fake their IP (SEC-006) |
 | 33 | 6.1 Auth API | — | `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/logout-all`; cookie endpoints need `X-Requested-With: cinilist` (CSRF) | SEC-006 |
 | 34 | 5 Schema | — | `refresh_tokens` table (`user_id`, `family_id`, `token_hash`, `expires_at`, `used_at`, `revoked_at`) | SEC-006 |
+| 35 | 2 / 4 Cold start | — | On 502/503/504 the website wakes the API (direct request to Render's `/api/health`), retries for up to 90 s and shows **"Waking up the server…"** | Through the proxy a sleeping Render answers 502 instead of waiting (BUG-014) |
 
 ---
 

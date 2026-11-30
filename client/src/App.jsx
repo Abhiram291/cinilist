@@ -2,9 +2,12 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import LandingPage from './pages/LandingPage'
 import HomePage from './pages/HomePage'
 import ProtectedRoute from './components/ProtectedRoute'
+import ServerWaking from './components/ServerWaking'
 
 function App() {
   return (
+    <>
+    <ServerWaking />
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route
@@ -17,6 +20,7 @@ function App() {
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   )
 }
 

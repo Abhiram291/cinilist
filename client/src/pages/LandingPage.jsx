@@ -52,7 +52,7 @@ function validate(tab, form) {
 }
 
 export default function LandingPage() {
-  const { user, login, register } = useAuth()
+  const { user, login, register, waking } = useAuth()
   const navigate = useNavigate()
 
   const [activeTab, setActiveTab] = useState('signin')
@@ -308,7 +308,7 @@ export default function LandingPage() {
 
             <button type="submit" className="auth-submit" disabled={submitting}>
               {submitting
-                ? 'Please wait…'
+                ? waking ? 'Waking up the server…' : 'Please wait…'
                 : activeTab === 'signin' ? 'Sign In →' : 'Create Account →'}
             </button>
 

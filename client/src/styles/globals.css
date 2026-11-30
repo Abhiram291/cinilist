@@ -67,3 +67,43 @@ input, textarea, select {
 .tmdb-credit a {
   color: var(--clr-steel);
 }
+
+/* ── "Waking up the server" notice (free-plan API sleeps when idle) ── */
+.server-waking {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  width: fit-content;
+  margin: 0 auto;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 18px;
+  border: 1px solid rgba(223, 168, 106, 0.4);
+  border-radius: var(--radius-md);
+  background: var(--clr-plum);
+  color: var(--clr-cream);
+  font-size: 14px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.server-waking__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--clr-amber);
+  animation: server-waking-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes server-waking-pulse {
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .server-waking__dot { animation: none; }
+}
