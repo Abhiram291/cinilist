@@ -415,6 +415,7 @@ Found through the threat model (`docs/THREAT_MODEL.md`, 30 Nov 2026) and confirm
 | [SEC-003](#sec-003) | Missing security headers: server fingerprint, no CSP, no anti-framing | Medium | E1, E2, I6 | Fixed |
 | [SEC-004](#sec-004) | Website depends on a `react-router` version with 2 known moderate vulnerabilities | Low | T6 | Fixed |
 | [SEC-005](#sec-005) | No security logging, so attacks would go unnoticed | Medium | R1 | Fixed |
+| [SEC-006](#sec-006) | Stolen login token kept working for 7 days, even after logout | Medium | S4 | Fixed |
 | [SEC-007](#sec-007) | Weak and breached passwords accepted | Medium | S2 | Fixed (new sign-ups) |
 | [SEC-008](#sec-008) | No limit on movies per user (database can be filled) | Low | D3 | Fixed |
 | [SEC-009](#sec-009) | Movie titles taken from the browser, not TMDB | Low | T4 | Fixed |
@@ -539,6 +540,32 @@ Each line has the time, IP, method and path. Emails are **masked** (`ab***@examp
 **Verification:** security checks confirm all four main events are logged, emails are masked, and no password appears in the logs.
 
 **Limitation:** Render's free plan keeps logs only for a short time and there are no alerts; checking is manual.
+
+---
+
+<a id="sec-006"></a>
+## SEC-006 — Stolen login token kept working for 7 days, even after logout
+
+| | |
+|---|---|
+| **Severity** | Medium — the token sat in `localStorage` (any script on the page could read it) and logout only deleted the browser's copy |
+| **Area** | `server/lib/sessions.js`, `server/lib/proxy.js`, `server/routes/auth.js`, `server/middleware/auth.js`, `server/db/schema.sql`, `client/src/api.js`, `client/src/context/AuthContext.jsx`, `client/vite.config.js`, `client/vercel.json` |
+| **Found by** | Threat model (S4), confirmed locally |
+
+**Steps to reproduce (before):** sign in → copy `cinilist_token` from `localStorage` → Log out → `GET /api/movies` with the copied token → **200**.
+
+**Fix: access + refresh tokens**
+- **Access token:** JWT, **15 minutes**, `typ: "access"`, kept only in the page's memory. Old tokens without `typ` are rejected.
+- **Refresh token:** 32 random bytes in a cookie that is **HttpOnly** (scripts can't read it), **SameSite=Strict** (not sent from other sites), **Secure** in production, path `/api/auth`, **30 days**. Stored in `refresh_tokens` as a **SHA-256 hash** only.
+- **Rotation:** every `POST /api/auth/refresh` replaces the cookie. If an already-used refresh token comes back more than 30 s later, someone has a copy: the whole sign-in ("family") is revoked and `refresh_token_reuse` is logged. Within 30 s it's treated as two tabs racing (`retry: true`).
+- **Logout** revokes the device's refresh tokens on the server. **Logout-all** signs out every device.
+- Cookie endpoints also require `X-Requested-With: cinilist` (CSRF guard, logged as `csrf_header_missing`).
+- **Same site:** Safari blocks cookies between `vercel.app` and `onrender.com`, so the website now calls `/api` on its own address and Vercel passes it to Render, adding `x-origin-secret`. With `PROXY_SECRET` set, Render refuses requests without it (`proxy_secret_invalid`) and takes the visitor IP from `X-Forwarded-For`, which Vercel overwrites, so rate limits still see real IPs.
+- API responses send `Cache-Control: no-store`.
+
+**Verification:** security checks (52): cookie flags, 15-minute access token, hash-only storage, missing header → 403, rotation, two-tab race, reuse revokes the chain, logout and logout-all, old tokens rejected, proxy secret required, visitor IP from `X-Forwarded-For`. Playwright: no token readable by page scripts, logout revokes the cookie on the server, expired access token renewed silently, forged cookie rejected. Postman: refresh with the login cookie, refresh after logout → 401. Production-like local setup (built site + proxy with secret) tested in Chromium, and in WebKit (Safari's engine) emulating an iPhone 15: register, add a movie, new tab still signed in, logout, copied cookie rejected, no CSP errors (9/9).
+
+**Residual risk:** a stolen access token works until it expires (≤ 15 minutes); malware on the device itself can still use the cookie.
 
 ---
 

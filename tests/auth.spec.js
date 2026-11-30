@@ -23,6 +23,10 @@ async function fillRegister(page, { username, email, password }, confirm = passw
   await page.getByRole('button', { name: /Create Account/ }).click()
 }
 
+// The HttpOnly refresh cookie as the browser holds it (undefined if none).
+const refreshCookie = async (page) =>
+  (await page.context().cookies('http://localhost:5173/api/auth/refresh')).find((c) => c.name === 'cinilist_refresh')
+
 async function fillSignIn(page, email, password) {
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password', { exact: true }).fill(password)
@@ -154,10 +158,64 @@ test.describe('Session', () => {
 
     await page.getByRole('button', { name: 'Log out' }).click()
     await expect(page).toHaveURL(/\/$/)
-    expect(await page.evaluate(() => localStorage.getItem('cinilist_token'))).toBeNull()
+    expect(await refreshCookie(page)).toBeUndefined()
 
     await page.goto('/home')
     await expect(page).toHaveURL(/\/$/)
+  })
+
+  test('tokens are not stored where page scripts can read them', async ({ page }) => {
+    await fillRegister(page, newUser())
+    await expect(page).toHaveURL(/\/home$/)
+
+    const cookie = await refreshCookie(page)
+    expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Strict', path: '/api/auth' })
+    expect(await page.evaluate(() => document.cookie)).not.toContain('cinilist_refresh')
+    expect(await page.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).not.toMatch(/eyJ/)
+  })
+
+  test('logout revokes the refresh token on the server', async ({ page, playwright }) => {
+    await fillRegister(page, newUser())
+    await expect(page).toHaveURL(/\/home$/)
+    const stolen = (await refreshCookie(page)).value
+
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await expect(page).toHaveURL(/\/$/)
+
+    // A copy of the cookie taken before logout no longer works.
+    const other = await playwright.request.newContext()
+    const res = await other.post(`${API}/auth/refresh`, {
+      headers: { Cookie: `cinilist_refresh=${stolen}`, 'X-Requested-With': 'cinilist' },
+    })
+    expect(res.status()).toBe(401)
+    await other.dispose()
+  })
+
+  test('an expired access token is renewed without the user noticing', async ({ page }) => {
+    const user = newUser()
+    await fillRegister(page, user)
+    await expect(page).toHaveURL(/\/home$/)
+
+    // Pretend the 15-minute access token has expired: the next library request gets 401 once.
+    let refreshed = false
+    page.on('request', (r) => { if (r.url().endsWith('/api/auth/refresh')) refreshed = true })
+    let failedOnce = false
+    await page.route('**/api/movies', (route) => {
+      if (failedOnce) return route.continue()
+      failedOnce = true
+      return route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"Invalid or expired token"}' })
+    })
+
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Search/ }).first().click()
+    await page.getByRole('searchbox', { name: 'Search movies' }).fill('Dune')
+    const result = page.locator('li.result').filter({ has: page.getByRole('heading', { name: 'Dune', exact: true }) }).filter({ hasText: '2021' })
+    await expect(result).toBeVisible({ timeout: 20_000 })
+    await result.getByRole('button', { name: '+ Add to My List' }).click()
+
+    await expect(result.getByRole('button', { name: 'In My List' })).toBeVisible()
+    expect(failedOnce).toBe(true)
+    expect(refreshed).toBe(true)
+    await expect(page.getByTestId('current-username')).toHaveText(user.username)
   })
 
   test('/home redirects to landing when not signed in', async ({ page }) => {
@@ -166,12 +224,12 @@ test.describe('Session', () => {
     await expect(page.getByRole('heading', { name: 'Welcome back.' })).toBeVisible()
   })
 
-  test('a tampered token is rejected and cleared', async ({ page }) => {
-    await page.evaluate(() => localStorage.setItem('cinilist_token', 'not.a.real-token'))
+  test('a forged refresh cookie is rejected and cleared', async ({ page, context }) => {
+    await context.addCookies([{ name: 'cinilist_refresh', value: 'forged-value', domain: 'localhost', path: '/api/auth' }])
     await page.goto('/home')
 
     await expect(page).toHaveURL(/\/$/)
-    expect(await page.evaluate(() => localStorage.getItem('cinilist_token'))).toBeNull()
+    expect(await refreshCookie(page)).toBeUndefined()
   })
 })
 

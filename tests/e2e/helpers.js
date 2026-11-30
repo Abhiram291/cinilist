@@ -20,9 +20,14 @@ export async function createUser(request) {
   return { user, token }
 }
 
-/** Signs the browser in by storing the token where the app keeps it, then opens /home. */
-export async function openHomeAs(page, { user, token }) {
-  await page.addInitScript((t) => window.localStorage.setItem('cinilist_token', t), token)
+/**
+ * Signs the browser in the way the app does: logging in through the browser
+ * context stores the HttpOnly refresh cookie, and on load the app swaps it for
+ * an access token. Then opens /home.
+ */
+export async function openHomeAs(page, { user }) {
+  const res = await page.request.post(`${API}/auth/login`, { data: { email: user.email, password: user.password } })
+  expect(res.status()).toBe(200)
   await page.goto('/home')
   await expect(page.getByTestId('current-username')).toHaveText(user.username)
 }

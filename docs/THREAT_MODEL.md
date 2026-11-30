@@ -1,12 +1,13 @@
 # Cinilist — Threat Model
 
-**Version:** 1.2 · **Date:** 30 Nov 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.3)
+**Version:** 1.3 · **Date:** 30 Nov 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.3)
 
 | Version | Change |
 |---|---|
 | 1.0 | First model: 30+ threats, 4 confirmed by local testing |
 | 1.1 | Fixes SEC-001 to SEC-005 applied and verified; 2FA on GitHub and Vercel; Dependabot and secret scanning on. Statuses below updated |
 | 1.2 | SEC-007 to SEC-009: password rules (S2), movie cap (D3), titles from TMDB (T4). S4 (real logout) to be redone as access + refresh tokens; I4 (DB role) deferred |
+| 1.3 | SEC-006: access + refresh tokens, `/api` proxied through Vercel with a secret header. S4 and A4 updated |
 **Method:** data-flow diagram + STRIDE, with each threat rated by likelihood × impact. Several threats were **confirmed by testing the local API** (marked ✔ *confirmed*); nothing was attacked on the live site.
 
 **How to use this document:** it answers *"what could go wrong, and how bad would it be?"* The **Open risks** list (§7) is the work queue, and the **Test plan** (§8) is what to try next. Findings that turn out real get a `SEC-` entry in `BUG_LOG.md`.
@@ -29,8 +30,8 @@
  │ User's       │ ───────► │ Website (Vercel)  │               │ API (Render, Express) │
  │ browser      │ ◄─────── │ static React app  │               │ cinilist-api          │
  │              │                                              │                      │
- │ localStorage:│ ──────────── fetch /api/... + Bearer token ─►│ requireAuth (JWT)    │
- │  JWT token   │ ◄──────────────────────── JSON ───────────── │ rate limit (login)   │
+ │ memory: 15m  │ ─── /api/... ──► Vercel adds secret ────────►│ requireAuth (JWT)    │
+ │ HttpOnly     │ ◄──────────────────────── JSON ───────────── │ rate limit (login)   │
  └──────────────┘                                              └───┬──────────┬───────┘
                                                                    │ TLS      │ HTTPS + API key
                                                                    ▼          ▼
@@ -60,7 +61,7 @@
 | A1 | **Users' passwords** | Only as bcrypt hashes (`users.password_hash`) | People reuse passwords on other sites |
 | A2 | **Users' emails** | `users.email` | Personal data; enables phishing and spam |
 | A3 | **Users' lists, ratings and reviews** | `user_movies` | Private by design; reviews may be personal |
-| A4 | **Login tokens (JWT)** | Browser `localStorage`, 7-day expiry | A stolen token = that user's account for up to 7 days |
+| A4 | **Login tokens** | Access JWT in page memory (15 min); refresh token in an HttpOnly cookie (30 days, rotated, hashed in the DB) | A stolen access token = up to 15 minutes; the refresh token can't be read by scripts |
 | A5 | **`JWT_SECRET`** | Render env var | Lets anyone forge a token for **any** user |
 | A6 | **`DATABASE_URL`** (Neon owner password) | Render env var; Neon dashboard | Full read/write/delete of all data |
 | A7 | **`TMDB_API_KEY`** | Render env var | Abuse could get the key banned, breaking search |
@@ -93,7 +94,7 @@
 | `POST /api/movies` | JWT | tmdbId, title, posterPath, releaseYear, status, rating, review | Type/format checks; parameterised SQL; unique per user+movie |
 | `PATCH/DELETE /api/movies/:id` | JWT | id, status, rating, review | UUID check; `WHERE id = $1 AND user_id = $2` → 404 for others' movies |
 | `GET /api/health` | none | — | Returns only `ok/degraded` |
-| The website (Vercel) | none | URL, localStorage | React escapes all text; no `dangerouslySetInnerHTML` |
+| The website (Vercel) | none | URL | React escapes all text; no `dangerouslySetInnerHTML` |
 | GitHub repo (public) | read: anyone | — | Secrets git-ignored; first commit scanned clean |
 | Hosting dashboards | account login | — | Depends on account security (2FA) |
 
@@ -110,7 +111,7 @@
 | S1 | **Password guessing** against one account | Login rate limit (10 / 15 min per email+IP) | M | H | **Medium** | ⚠️ Limit is per IP: a botnet with many IPs is not slowed; counts reset when Render restarts |
 | S2 | **Credential stuffing** (passwords leaked from other sites) | Rate limit per email; bcrypt | M | H | **Medium** | ✅ **SEC-007:** minimum 10 characters; breached passwords refused (HIBP) |
 | S3 | **Forged JWT** (e.g. `alg: none`, guessed secret) | HS256 with a 64-char random secret; `alg: none` rejected ✔ *confirmed* | L | H | Low | ✅ |
-| S4 | **Stolen JWT** reused (via XSS, shared computer, malware) | 7-day expiry | M | M | **Medium** | ❌ Token is in `localStorage` (readable by any script on the page); **logout does not invalidate it** — the old token still works ✔ *confirmed*. Planned: access + refresh tokens (§7 #5) |
+| S4 | **Stolen JWT** reused (via XSS, shared computer, malware) | 15-min access token in memory; HttpOnly, SameSite=Strict refresh cookie; rotation with reuse detection; server-side logout | L | M | Low | ✅ **SEC-006.** Residual: a stolen access token works until it expires (≤ 15 min); malware on the device can still use the cookie |
 | S5 | **Hosting account takeover** (GitHub/Vercel/Render/Neon) | Unknown | L | H | Low | ✅ **2FA on GitHub and Vercel** (30 Nov); Render and Neon sign in through GitHub |
 
 ### T — Tampering (changing data you shouldn't)
@@ -157,7 +158,7 @@
 
 | ID | Threat | Controls today | L | I | Risk | Status |
 |---|---|---|---|---|---|---|
-| E1 | **XSS → act as the user** (read token from localStorage, call the API) | React escaping; no HTML injection points; **strict CSP** (SEC-003) | L | H | Low | ✅ Injected test script blocked by the CSP |
+| E1 | **XSS → act as the user** (call the API from the page) | React escaping; no HTML injection points; **strict CSP** (SEC-003) | L | H | Low | ✅ Injected test script blocked by the CSP |
 | E2 | **Clickjacking** (site loaded invisibly in another page's frame) | `X-Frame-Options: DENY` + `frame-ancestors 'none'` (SEC-003) | L | L | Low | ✅ |
 | E3 | **SSRF** via the TMDB proxy (making the server call other URLs) | Movie id must be digits; base URL is fixed | L | M | Low | ✅ |
 | E4 | **CSRF** (another site making requests as the user) | Auth is a Bearer header, not a cookie, so browsers don't attach it automatically; CORS allows only the real site | L | M | Low | ✅ |
@@ -172,7 +173,7 @@
 | ~~2~~ | ✅ **Email enumeration** | I1, I2 | **Done (SEC-001).** Remaining: a successful sign-up reveals a free email → email verification (later) |
 | ~~3~~ | ✅ **Sign-up abuse & TMDB abuse** | D1, D4 | **Done (SEC-002).** Remaining (D2): a per-IP cap on logins across many emails |
 | ~~4~~ | ✅ **Missing security headers** | E1, E2, I6 | **Done (SEC-003)** |
-| 5 | **Token theft / no real logout** | S4 | **Next:** short-lived access token (~15 min, in memory) + rotating refresh token in an HTTP-only cookie, revoked on logout; API proxied through Vercel (`/api`) so the cookie is first-party (Safari blocks cross-site cookies). Will be SEC-006 |
+| ~~5~~ | ✅ **Token theft / no real logout** | S4 | **Done (SEC-006):** 15-min access token in memory, rotating HttpOnly refresh cookie, real logout; `/api` proxied through Vercel with a secret header |
 | ~~6~~ | ✅ **No security logging** | R1 | **Done (SEC-005).** Remaining: alerts / longer retention |
 | ~~7~~ | ✅ **Vulnerable dependency** | T6 | **Done (SEC-004)**; Dependabot on |
 | 8 | **Over-privileged DB role** | I4 | Separate Neon role for the app with only `SELECT/INSERT/UPDATE/DELETE` on the two tables. **Deferred (30 Nov)** |

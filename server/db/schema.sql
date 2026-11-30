@@ -30,3 +30,20 @@ CREATE TABLE IF NOT EXISTS user_movies (
 );
 
 CREATE INDEX IF NOT EXISTS user_movies_user_status_idx ON user_movies (user_id, status);
+
+-- Refresh tokens (SEC-006). Only a SHA-256 hash of each token is stored.
+-- family_id groups the tokens of one sign-in on one device; rotation keeps the
+-- family, and reuse of an old token revokes the whole family.
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    family_id   UUID NOT NULL,
+    token_hash  CHAR(64) NOT NULL UNIQUE,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    used_at     TIMESTAMPTZ,
+    revoked_at  TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS refresh_tokens_user_idx ON refresh_tokens (user_id);
+CREATE INDEX IF NOT EXISTS refresh_tokens_family_idx ON refresh_tokens (family_id);

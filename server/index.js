@@ -6,6 +6,7 @@ import movieRoutes from './routes/movies.js'
 import tmdbRoutes from './routes/tmdb.js'
 import { pool } from './db/index.js'
 import { securityLog } from './lib/security.js'
+import { proxyGate } from './lib/proxy.js'
 
 if (!process.env.JWT_SECRET) {
   console.error('JWT_SECRET is not set. Copy .env.example to .env and fill it in.')
@@ -21,6 +22,15 @@ app.set('trust proxy', 1)
 // Security headers on every response (nosniff, no framing, strict CSP for the
 // JSON API, HSTS…) and no "X-Powered-By: Express" fingerprint.
 app.use(helmet())
+
+// Only answer requests that came through the website's /api proxy (production).
+app.use(proxyGate)
+
+// API answers are per-user: never let a browser or Vercel's CDN cache them.
+app.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+})
 
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }))
 app.use(express.json({ limit: '100kb' }))

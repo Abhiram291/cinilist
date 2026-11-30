@@ -1,11 +1,11 @@
 import { Router } from 'express'
 import bcrypt from 'bcrypt'
-import jwt from 'jsonwebtoken'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { query } from '../db/index.js'
 import { requireAuth } from '../middleware/auth.js'
 import { ipLimiter, maskEmail, securityLog } from '../lib/security.js'
 import { breachCount } from '../lib/passwords.js'
+import { issueSession, rotateSession, endSession, endAllSessions } from '../lib/sessions.js'
 
 const router = Router()
 
@@ -52,10 +52,15 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MIN_PASSWORD = 10 // was 8 before SEC-007; older accounts keep their passwords
 const MAX_PASSWORD = 72 // bcrypt ignores bytes past 72
 
-function signToken(userId) {
-  return jwt.sign({ sub: userId }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  })
+// Cookie-based endpoints (refresh, logout) also require this header. A plain
+// form or link on another site can't add it, which is a second CSRF guard on
+// top of the SameSite=Strict cookie.
+function requireAppHeader(req, res, next) {
+  if (req.get('X-Requested-With') !== 'cinilist') {
+    securityLog('csrf_header_missing', req)
+    return res.status(403).json({ error: 'Missing X-Requested-With header' })
+  }
+  next()
 }
 
 // Never send password_hash back to the client.
@@ -106,7 +111,7 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     )
 
     const user = rows[0]
-    res.status(201).json({ token: signToken(user.id), user: publicUser(user) })
+    res.status(201).json({ token: await issueSession(req, res, user.id), user: publicUser(user) })
   } catch (err) {
     // 23505 = unique_violation (username or email already taken)
     if (err.code === '23505') {
@@ -150,7 +155,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid email or password' })
     }
 
-    res.json({ token: signToken(user.id), user: publicUser(user) })
+    res.json({ token: await issueSession(req, res, user.id), user: publicUser(user) })
   } catch (err) {
     next(err)
   }
@@ -165,6 +170,46 @@ router.get('/me', requireAuth, async (req, res, next) => {
     )
     if (!rows[0]) return res.status(401).json({ error: 'User no longer exists' })
     res.json({ user: publicUser(rows[0]) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/auth/refresh  (refresh cookie + X-Requested-With: cinilist)
+// Swaps the refresh cookie for a new one and returns a new 15-minute access token.
+router.post('/refresh', requireAppHeader, async (req, res, next) => {
+  try {
+    const result = await rotateSession(req, res)
+    if (!result.accessToken) {
+      return res.status(result.status).json({ error: result.error, ...(result.retry && { retry: true }) })
+    }
+    const { rows } = await query('SELECT id, username, email, created_at FROM users WHERE id = $1', [
+      result.userId,
+    ])
+    if (!rows[0]) return res.status(401).json({ error: 'User no longer exists' })
+    res.json({ token: result.accessToken, user: publicUser(rows[0]) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/auth/logout  (refresh cookie + X-Requested-With: cinilist)
+// Revokes this device's refresh tokens and clears the cookie. Always 204.
+router.post('/logout', requireAppHeader, async (req, res, next) => {
+  try {
+    await endSession(req, res)
+    res.status(204).end()
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/auth/logout-all  (requires Bearer token)
+// Signs the account out on every device.
+router.post('/logout-all', requireAuth, requireAppHeader, async (req, res, next) => {
+  try {
+    await endAllSessions(req.userId)
+    res.status(204).end()
   } catch (err) {
     next(err)
   }

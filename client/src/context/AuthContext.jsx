@@ -1,23 +1,31 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { api, getToken, setToken, clearToken } from '../api'
+import { api, refreshSession, setAccessToken, setOnSessionEnded } from '../api'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
-  // true while we check a saved token on first load
-  const [loading, setLoading] = useState(() => Boolean(getToken()))
+  // true while we check for an existing session (refresh cookie) on first load
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!getToken()) return
-    api('/auth/me')
+    // Session can't be renewed any more → back to the sign-in page.
+    setOnSessionEnded(() => setUser(null))
+
+    // Tokens used to be kept in localStorage (before SEC-006); remove any leftover.
+    try {
+      localStorage.removeItem('cinilist_token')
+    } catch {}
+
+    // Restore the session from the refresh cookie, if there is one.
+    refreshSession()
       .then(({ user }) => setUser(user))
-      .catch(() => clearToken()) // expired or invalid token
+      .catch(() => {}) // no session: stay signed out
       .finally(() => setLoading(false))
   }, [])
 
   const handleAuth = ({ token, user }) => {
-    setToken(token)
+    setAccessToken(token)
     setUser(user)
     return user
   }
@@ -28,8 +36,13 @@ export function AuthProvider({ children }) {
   const register = (username, email, password) =>
     api('/auth/register', { method: 'POST', body: { username, email, password } }).then(handleAuth)
 
-  const logout = () => {
-    clearToken()
+  // Revokes this device's refresh token on the server, then forgets the access
+  // token here. Signs out locally even if the call fails.
+  const logout = async () => {
+    try {
+      await api('/auth/logout', { method: 'POST' })
+    } catch {}
+    setAccessToken(null)
     setUser(null)
   }
 

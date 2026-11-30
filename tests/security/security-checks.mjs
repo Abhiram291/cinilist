@@ -1,4 +1,4 @@
-// Security regression checks for the fixes in docs/THREAT_MODEL.md (SEC-001 to SEC-005, SEC-007 to SEC-009).
+// Security regression checks for the fixes in docs/THREAT_MODEL.md (SEC-001 to SEC-009).
 //
 // Starts its own copy of the API on port 5003 with the per-IP rate limits
 // switched ON for localhost (RATE_LIMIT_LOCALHOST=1), runs the checks, deletes
@@ -35,6 +35,7 @@ const env = Object.fromEntries(
 )
 const serverRequire = createRequire(path.join(SERVER, 'package.json'))
 const pg = serverRequire('pg')
+const jwt = serverRequire('jsonwebtoken')
 
 const post = (p, body, headers = {}) =>
   fetch(API + p, {
@@ -47,15 +48,27 @@ const post = (p, body, headers = {}) =>
 const logs = []
 const server = spawn(process.execPath, ['--env-file=.env', 'index.js'], {
   cwd: SERVER,
-  env: { ...process.env, PORT: String(PORT), RATE_LIMIT_LOCALHOST: '1' },
+  // reuse grace shortened from 30 s to 1 s so the reuse check doesn't wait long
+  env: { ...process.env, PORT: String(PORT), RATE_LIMIT_LOCALHOST: '1', REFRESH_REUSE_GRACE_SECONDS: '1' },
 })
 server.stdout.on('data', (d) => logs.push(String(d)))
 server.stderr.on('data', (d) => logs.push(String(d)))
 
-async function waitForServer() {
+// a second instance in "production proxy" mode (PROXY_SECRET set) for the SEC-006 proxy checks
+const PROXY_PORT = 5004
+const PROXY_SECRET = 'test-secret-' + tag
+const proxyLogs = []
+const proxied = spawn(process.execPath, ['--env-file=.env', 'index.js'], {
+  cwd: SERVER,
+  env: { ...process.env, PORT: String(PROXY_PORT), PROXY_SECRET },
+})
+proxied.stdout.on('data', (d) => proxyLogs.push(String(d)))
+proxied.stderr.on('data', (d) => proxyLogs.push(String(d)))
+
+async function waitForServer(api = API) {
   for (let i = 0; i < 50; i++) {
     try {
-      if ((await fetch(`${API}/health`)).ok) return
+      if ((await fetch(`${api}/health`)).ok) return
     } catch {}
     await new Promise((r) => setTimeout(r, 200))
   }
@@ -111,8 +124,84 @@ try {
   check('Register limit: attempts 5–10 allowed', codes.slice(0, 6).every((c) => c === 400), codes.join(' '))
   check('Register limit: 11th attempt → 429', codes[6] === 429)
 
-  // sign in for the movie checks below
-  const c = await (await post('/auth/login', { email: user.email, password: user.password })).json()
+  // SEC-006: access + refresh tokens
+  const APP = { 'X-Requested-With': 'cinilist' }
+  const cookieOf = (res) => (res.headers.getSetCookie().find((c) => c.startsWith('cinilist_refresh=')) ?? '')
+  const valueOf = (setCookie) => setCookie.split(';')[0].slice('cinilist_refresh='.length)
+  const refresh = (value, headers = APP) => post('/auth/refresh', {}, { ...headers, Cookie: `cinilist_refresh=${value}` })
+  const get = (p, token) => fetch(API + p, { headers: { Authorization: `Bearer ${token}` } })
+
+  const loginRes = await post('/auth/login', { email: user.email, password: user.password })
+  const c = await loginRes.json()
+  const setCookie = cookieOf(loginRes)
+  check('Refresh cookie: HttpOnly, SameSite=Strict, Path=/api/auth', /HttpOnly/.test(setCookie) && /SameSite=Strict/.test(setCookie) && /Path=\/api\/auth/.test(setCookie), setCookie.replace(/=[\w-]{20,}/, '=…'))
+  check('Refresh cookie: lasts 30 days', /Max-Age=2592000/.test(setCookie))
+  const decoded = jwt.decode(c.token)
+  check('Access token: lasts 15 minutes', decoded.exp - decoded.iat === 900 && decoded.typ === 'access')
+  const rt1 = valueOf(setCookie)
+  const stored = await (async () => {
+    const db = new pg.Client({ connectionString: env.DATABASE_URL }); await db.connect()
+    const { rows } = await db.query('SELECT token_hash FROM refresh_tokens WHERE user_id = $1', [c.user.id]); await db.end()
+    return rows.map((r) => r.token_hash.trim())
+  })()
+  check('Refresh token stored only as a hash', stored.length > 0 && !stored.includes(rt1))
+
+  check('Refresh without X-Requested-With → 403', (await refresh(rt1, {})).status === 403)
+  check('Refresh without cookie → 401', (await post('/auth/refresh', {}, APP)).status === 401)
+  check('Refresh with a forged cookie → 401', (await refresh('forged-value')).status === 401)
+
+  const r1 = await refresh(rt1)
+  const r1body = await r1.json()
+  const rt2 = valueOf(cookieOf(r1))
+  check('Refresh → new access token + new refresh cookie', r1.status === 200 && Boolean(r1body.token) && rt2 && rt2 !== rt1)
+  check('New access token works', (await get('/movies', r1body.token)).status === 200)
+
+  const race = await refresh(rt1)
+  check('Old cookie within 1 s (two tabs racing) → 401 "retry", not an attack', race.status === 401 && (await race.json()).retry === true)
+  check('…and the session survives (newer cookie still works)', (await refresh(rt2)).status === 200)
+
+  // Reuse after the grace period: someone has a copy → whole family revoked
+  const famA = await post('/auth/login', { email: user.email, password: user.password })
+  const a1 = valueOf(cookieOf(famA))
+  const a2res = await refresh(a1)
+  const a2 = valueOf(cookieOf(a2res))
+  await new Promise((r) => setTimeout(r, 1500))
+  check('Reused old refresh token → 401', (await refresh(a1)).status === 401)
+  check('…and the stolen chain is revoked (newest token dead too)', (await refresh(a2)).status === 401)
+
+  // Logout revokes this device's chain only
+  const devB = valueOf(cookieOf(await post('/auth/login', { email: user.email, password: user.password })))
+  const devC = valueOf(cookieOf(await post('/auth/login', { email: user.email, password: user.password })))
+  const loggedOut = await post('/auth/logout', {}, { ...APP, Cookie: `cinilist_refresh=${devB}` })
+  check('Logout → 204 and clears the cookie', loggedOut.status === 204 && /cinilist_refresh=;/.test(cookieOf(loggedOut)))
+  check('Logout: that refresh token is dead', (await refresh(devB)).status === 401)
+  const devCres = await refresh(devC)
+  check('Logout: other devices stay signed in', devCres.status === 200)
+
+  // Sign out everywhere
+  const devD = valueOf(cookieOf(devCres))
+  const access = (await (await post('/auth/login', { email: user.email, password: user.password })).json()).token
+  check('Logout-all → 204', (await post('/auth/logout-all', {}, { ...APP, Authorization: `Bearer ${access}` })).status === 204)
+  check('Logout-all: every refresh token is dead', (await refresh(devD)).status === 401)
+
+  const oldStyle = jwt.sign({ sub: c.user.id }, env.JWT_SECRET, { expiresIn: '7d' })
+  check('Old 7-day tokens (no typ) rejected', (await get('/movies', oldStyle)).status === 401)
+  check('API responses: Cache-Control no-store', (await fetch(`${API}/health`)).headers.get('cache-control') === 'no-store')
+
+  // SEC-006: production proxy mode (PROXY_SECRET set)
+  const PAPI = `http://localhost:${PROXY_PORT}/api`
+  await waitForServer(PAPI)
+  check('Proxy mode: request without the secret → 403', (await fetch(`${PAPI}/tmdb/search?q=x`)).status === 403)
+  check('Proxy mode: wrong secret → 403', (await fetch(`${PAPI}/tmdb/search?q=x`, { headers: { 'x-origin-secret': 'nope' } })).status === 403)
+  check('Proxy mode: health still open', (await fetch(`${PAPI}/health`)).status === 200)
+  const viaProxy = await fetch(`${PAPI}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-origin-secret': PROXY_SECRET, 'X-Forwarded-For': '203.0.113.7' },
+    body: JSON.stringify({ email: `nobody_${tag}@example.com`, password: 'wrong-password' }),
+  })
+  await new Promise((r) => setTimeout(r, 200))
+  check('Proxy mode: with the secret → answered normally', viaProxy.status === 401)
+  check('Proxy mode: visitor IP taken from X-Forwarded-For', proxyLogs.join('').includes('"ip":"203.0.113.7"'))
   const auth = { Authorization: `Bearer ${c.token}` }
 
   // SEC-009: title/poster/year come from TMDB, not from the request
@@ -150,7 +239,7 @@ try {
   const out = logs.join('')
   const lines = out.split('\n').filter((l) => l.startsWith('[security] '))
   const events = new Set(lines.map((l) => JSON.parse(l.slice(11)).event))
-  for (const e of ['login_failed', 'register_email_taken', 'rate_limited', 'token_invalid']) {
+  for (const e of ['login_failed', 'register_email_taken', 'rate_limited', 'token_invalid', 'refresh_token_reuse', 'csrf_header_missing']) {
     check(`Log: "${e}" event recorded`, events.has(e))
   }
   check('Log: emails are masked', !out.includes(user.email) && out.includes('se***@example.com'))
@@ -160,6 +249,7 @@ try {
   console.log('FAIL  ' + err.message)
 } finally {
   server.kill()
+  proxied.kill()
   // clean up the users this script created
   try {
     const db = new pg.Client({ connectionString: env.DATABASE_URL })

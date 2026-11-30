@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.4 (MVP, as built and live at https://cinilist.vercel.app)
+**Version:** 1.5 (MVP, as built; v1.4 is live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -16,6 +16,7 @@
 | 1.2 | Launch readiness (27 Nov 2026): sign-in rate limit, TMDB attribution, phone and touch-screen layouts. Listed under *Changes in v1.2*. |
 | 1.3 | Security hardening (30 Nov 2026) from the threat model (`docs/THREAT_MODEL.md`). Listed under *Changes in v1.3*. |
 | 1.4 | Security hardening part 2 (30 Nov 2026): stronger passwords, per-user movie cap, titles from TMDB (SEC-007 to SEC-009). Rows 28–30. |
+| 1.5 | Access + refresh tokens and the `/api` proxy through Vercel (SEC-006). Rows 31–34. |
 
 ### Changes from v1.0
 
@@ -60,6 +61,10 @@
 | 28 | 3.1 Register | Password 8–72 characters | Password **10–72** characters and **not in the Have I Been Pwned breach list** (checked with the k-anonymity API: only 5 characters of the SHA-1 hash leave the server). Existing accounts keep their passwords | Weak and leaked passwords (SEC-007) |
 | 29 | 6.2 Movies | No limit | At most **5,000 movies per user** → `403` "Your library is full…" | One account could fill the free 1 GB database (SEC-008) |
 | 30 | 6.2 Movies | `title`, `posterPath`, `releaseYear` taken from the request | The server looks up `tmdbId` on TMDB and stores TMDB's title, poster and year; those fields in the request are ignored. Unknown id → `400` | Any text could be saved as a title (SEC-009) |
+| 31 | 3.1 Session | One 7-day JWT in `localStorage`; logout only forgets it | **Access token** (JWT, 15 min, `typ: access`) kept **in memory**; **refresh token** (random, 30 days) in an **HttpOnly, SameSite=Strict cookie** on `/api/auth`, stored as a SHA-256 hash and **rotated** on every use. Reusing an old refresh token revokes that sign-in. Logout revokes it on the server | Stolen tokens: short-lived access token, unreadable refresh token, real logout (SEC-006) |
+| 32 | 4 Architecture | Website calls `https://cinilist-api.onrender.com/api` directly | Website calls **`/api` on its own address**; Vercel passes it to Render and adds a secret header (`x-origin-secret`). With `PROXY_SECRET` set, the API refuses requests without it and takes the visitor IP from `X-Forwarded-For`. Locally Vite does the same | Safari blocks cookies between two sites; stops anyone skipping Vercel to fake their IP (SEC-006) |
+| 33 | 6.1 Auth API | — | `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/logout-all`; cookie endpoints need `X-Requested-With: cinilist` (CSRF) | SEC-006 |
+| 34 | 5 Schema | — | `refresh_tokens` table (`user_id`, `family_id`, `token_hash`, `expires_at`, `used_at`, `revoked_at`) | SEC-006 |
 
 ---
 
@@ -135,7 +140,7 @@
   - **Validation & Feedback:** Clear inline errors in `#DFA86A` for invalid fields, duplicate accounts, or wrong credentials, without page reloads. Wrong password and unknown email show the **same** generic message.
   - **Brute-force protection:** after 10 wrong passwords for one email from one IP within 15 minutes, sign-in is refused with *"Too many failed sign-in attempts. Try again in 15 minutes."* until the window passes.
   - **TMDB credit** below the card (see §3.2).
-  - **Session Handling:** On successful sign-in/register, the backend issues a signed JWT (7-day expiry). The client stores it in `localStorage` and redirects to `/home`. Authenticated users visiting `/` are redirected to `/home`; signed-out users visiting `/home` are redirected to `/`. An invalid or expired token is cleared.
+  - **Session Handling:** On successful sign-in/register, the backend returns a 15-minute access token (kept in memory, never in `localStorage`) and sets a 30-day HttpOnly refresh cookie, then the client redirects to `/home`. On page load the client exchanges the cookie for a new access token, and does so again whenever a request gets `401`. **Log out** revokes the refresh token on the server. Authenticated users visiting `/` are redirected to `/home`; signed-out users visiting `/home` are redirected to `/`. An invalid or expired token is cleared.
 
 ### 3.2 Home Dashboard (`/home`)
 Cinilist stacks lists vertically in full-width horizontal rows:
@@ -185,7 +190,7 @@ cinilist/
 │   ├── index.html                 # Google Fonts (Bebas Neue + Inter)
 │   ├── vite.config.js
 │   ├── package.json
-│   ├── .env                       # VITE_API_URL=http://localhost:5001/api
+│   ├── .env                       # nothing needed: /api is passed to localhost:5001 by vite.config.js
 │   └── src/
 │       ├── main.jsx
 │       ├── App.jsx                # Routes: "/", "/home" (+ ProtectedRoute); others → "/"
@@ -237,7 +242,7 @@ cinilist/
     └── BUG_LOG.md
 ```
 
-**Server environment variables:** `PORT` (5001), `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN` (`7d`), `CLIENT_ORIGIN` (allowed CORS origin), `TMDB_API_KEY` (v3 API key or v4 read access token).
+**Server environment variables:** `PORT` (5001), `DATABASE_URL`, `JWT_SECRET`, `CLIENT_ORIGIN` (allowed CORS origin, local only), `PROXY_SECRET` (production: same value as `ORIGIN_SECRET` in Vercel), `TMDB_API_KEY` (v3 API key or v4 read access token).
 
 ---
 
@@ -304,9 +309,12 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 
 | Method | Endpoint | Body / Params | Success Response | Error Codes |
 |---|---|---|---|---|
-| `POST` | `/api/auth/register` | `{ username, email, password }` | `201 Created { token, user }` | `400` Validation error, `409` Duplicate username (named) or email (neutral message), `429` More than 10 attempts per IP per hour |
-| `POST` | `/api/auth/login` | `{ email, password }` | `200 OK { token, user }` | `400` Missing fields, `401` Invalid credentials, `429` Too many failed sign-in attempts (10 per email + IP per 15 min) |
+| `POST` | `/api/auth/register` | `{ username, email, password }` | `201 Created { token, user }` + refresh cookie | `400` Validation error, `409` Duplicate username (named) or email (neutral message), `429` More than 10 attempts per IP per hour |
+| `POST` | `/api/auth/login` | `{ email, password }` | `200 OK { token, user }` + refresh cookie | `400` Missing fields, `401` Invalid credentials, `429` Too many failed sign-in attempts (10 per email + IP per 15 min) |
 | `GET` | `/api/auth/me` | Header: `Bearer <token>` | `200 OK { user }` | `401` Missing/expired/invalid token |
+| `POST` | `/api/auth/refresh` | Refresh cookie + `X-Requested-With: cinilist` | `200 OK { token, user }` + new cookie | `401` No/expired/revoked cookie (`retry: true` if another tab refreshed a moment ago), `403` Missing header |
+| `POST` | `/api/auth/logout` | Refresh cookie + `X-Requested-With: cinilist` | `204` (cookie cleared, refresh token revoked) | `403` Missing header |
+| `POST` | `/api/auth/logout-all` | `Bearer <token>` + `X-Requested-With: cinilist` | `204` (every device signed out) | `401`, `403` |
 
 `user` = `{ id, username, email, createdAt }`. The password hash is never returned.
 
@@ -351,7 +359,7 @@ Run in the Postman app (**Run collection**) or from a terminal:
 `npx newman run Cinilist.postman_collection.json -e Cinilist-local.postman_environment.json`
 
 ### 7.2 End-to-End Browser Testing (Playwright) — `tests/`
-1. **`auth.spec.js`** (16 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected; after 10 wrong passwords even the right one is refused (`429`); 9-character and breached passwords refused.
+1. **`auth.spec.js`** (19 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected; after 10 wrong passwords even the right one is refused (`429`); 9-character and breached passwords refused; the refresh cookie is HttpOnly and no token is in `localStorage`; logout revokes the refresh token on the server; an expired access token is renewed silently; a forged refresh cookie is rejected.
 2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
 3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
 4. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
@@ -359,7 +367,7 @@ Run in the Postman app (**Run collection**) or from a terminal:
 Run with `cd tests && npx playwright test` (starts the API and client if needed).
 
 ### 7.3 Security regression checks — `tests/security/`
-`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 25 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, titles from TMDB, the 5,000-movie cap, and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
+`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 52 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, access/refresh tokens (cookie flags, rotation, reuse, logout, CSRF header), the production proxy secret, titles from TMDB, the 5,000-movie cap, and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
 
 All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) are checked by hand: Chrome device emulation (375 × 812), then a real phone on the same Wi-Fi as the dev machine before pushing.
 
