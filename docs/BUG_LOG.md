@@ -1,6 +1,6 @@
 # Cinilist — Bug Log
 
-Bugs found while building and testing Cinilist v1.0 (PRD Milestone 4).
+Bugs found while building and testing Cinilist v1.0 (PRD Milestone 4), and while preparing the live site for other users (BUG-009 onwards).
 Each entry has reproduction steps, the root cause, the fix, and how the fix was verified.
 
 **Environment (all bugs unless noted):** macOS, Node 25, PostgreSQL 17 (Homebrew), Chrome, API on `localhost:5001`, client on `localhost:5173`.
@@ -17,6 +17,11 @@ Each entry has reproduction steps, the root cause, the fix, and how the fix was 
 | [BUG-006](#bug-006) | Client won't start: `Cannot find module …/node_modules/dist/node/cli.js` | Medium | Build environment | Fixed |
 | [BUG-007](#bug-007) | `npm run dev` from the project root fails with ENOENT | Low | Developer experience | Documented (by design) |
 | [BUG-008](#bug-008) | Usernames that differ only in case ("Bob" / "bob") can both register | Low | Database / auth | Fixed |
+| [BUG-009](#bug-009) | Unlimited wrong-password attempts on sign-in (password guessing possible) | Medium (security) | Backend / auth | Fixed |
+| [BUG-010](#bug-010) | Sign-in page is cut off and unusable on phones | High (phones) | Frontend / layout | Fixed |
+| [BUG-011](#bug-011) | "+ Add to My List" is squashed in search results on phones | Medium | Frontend / layout | Fixed |
+| [BUG-012](#bug-012) | "Mark watched" bar permanently covers posters on touch screens | Low | Frontend / touch | Fixed |
+| [BUG-013](#bug-013) | iPhone Safari zooms in when a text field is tapped | Low | Frontend / iOS | Fixed |
 
 Severity guide: **High** = a core feature fails or the app can't be deployed; **Medium** = blocks development or testing but users are unaffected; **Low** = confusing but has an easy workaround.
 
@@ -265,6 +270,140 @@ The original casing is still stored and shown. No server change was needed: the 
 
 ---
 
+<a id="bug-009"></a>
+## BUG-009 — Unlimited wrong-password attempts on sign-in (password guessing possible)
+
+| | |
+|---|---|
+| **Severity** | Medium (security) — no data is exposed by itself, but a weak password could be guessed by trying many in a row |
+| **Area** | Backend (`server/routes/auth.js`, `server/index.js`) |
+| **Found by** | Pre-launch review before sharing the live site with other people (27 Nov 2026) |
+| **Environment** | Live API on Render, and locally |
+
+**Steps to reproduce**
+1. Register a user.
+2. Send `POST /api/auth/login` with that email and a wrong password 20 times in a row.
+
+**Expected:** After a handful of failures the API stops accepting attempts for a while (`429 Too Many Requests`).
+
+**Actual:** Every attempt is answered with `401`, with no limit.
+
+**Root cause:** No rate limiting on the login route.
+
+**Fix**
+- Added `express-rate-limit` to `POST /api/auth/login`: after **10 wrong passwords** for the same **email + IP** within **15 minutes**, the API answers `429 Too many failed sign-in attempts. Try again in 15 minutes.`
+- Only wrong-password (`401`) answers count, so successful sign-ins are never limited, and other accounts are unaffected.
+- `app.set('trust proxy', 1)` so the real visitor IP is used behind Render's proxy.
+- The limiter keeps its counts in memory, so they reset when the server restarts (acceptable at this size).
+
+**Verification**
+- New Playwright test *"after 10 wrong passwords, sign-in is blocked even with the right one"* in `tests/auth.spec.js`. Full suite: 22/22.
+- Live API after deploy: attempts 1–10 → `401`, 11th → `429`, using a made-up email.
+- API script 55/55 still passing (its negative login tests use unique emails).
+
+---
+
+<a id="bug-010"></a>
+## BUG-010 — Sign-in page is cut off and unusable on phones
+
+| | |
+|---|---|
+| **Severity** | High on phones — the first screen a new user sees; the form is cut off |
+| **Area** | Frontend (`client/src/pages/LandingPage.css`, `LandingPage.jsx`) |
+| **Found by** | Phone-size audit in Chrome's device emulation, 375 × 812 (27 Nov 2026) |
+
+**Steps to reproduce**
+1. Open `https://cinilist.vercel.app` on a phone (or a 375 px-wide window).
+
+**Expected:** The sign-in form fits the screen.
+
+**Actual:** The branding panel and the sign-in card sit side by side (70% / 30%), so both are cut off: the headline is clipped and the form fields are only partly visible.
+
+**Root cause:** The landing page had a fixed two-column flex layout and no responsive (`@media`) rules.
+
+**Fix:** Under **900 px** the page becomes one column: brand, headline and subtitle on top, sign-in card below. The film strip, poster stack and the Track/Rate/Discover pillars are hidden on narrow screens. A `{' '}` was added before the subtitle's `<br />`, because hiding the line break had joined "watchlist,and".
+
+**Verification**
+- 375 px emulation: one column, no horizontal scroll, card full width.
+- 1440 px: layout identical to before.
+- Real phone over Wi-Fi before pushing (`afd8ad8`).
+
+---
+
+<a id="bug-011"></a>
+## BUG-011 — "+ Add to My List" is squashed in search results on phones
+
+| | |
+|---|---|
+| **Severity** | Medium — the action still works but looks broken and is hard to read |
+| **Area** | Frontend (`client/src/components/SearchPanel.css`) |
+| **Found by** | Phone-size audit (27 Nov 2026) |
+
+**Steps to reproduce**
+1. On a phone, open Search and search for "batman".
+
+**Expected:** Each result shows a one-line **+ Add to My List** pill with a small ▾ status dropdown.
+
+**Actual:** The button text wraps over four lines and the pill becomes a large blob.
+
+**Root cause:** A `<select>` is as wide as its **longest option** ("Add as Completed", 133 px), even though it only displays "▾". On a ~190 px-wide result that left 53 px for the button.
+
+**Fix:** On screens under 560 px the dropdown is fixed at 36 px and the button text doesn't wrap. Result posters are slightly smaller.
+
+**Verification:** 375 px emulation: button 130 × 29 px on one line, dropdown 36 px; tapping **+ Add to My List** saved the movie as `planning` (checked in the database).
+
+---
+
+<a id="bug-012"></a>
+## BUG-012 — "Mark watched" bar permanently covers posters on touch screens
+
+| | |
+|---|---|
+| **Severity** | Low — cosmetic, but it hides most of every My List poster |
+| **Area** | Frontend (`client/src/components/MovieRow.css`, `MovieCard.jsx`) |
+| **Found by** | Product owner, on a real iPad (27 Nov 2026) |
+
+**Steps to reproduce**
+1. On an iPad or phone, sign in and look at the **My List** row.
+
+**Expected:** Clean posters, as on desktop.
+
+**Actual:** A wide **✓ Mark watched** bar sits across the bottom of every poster.
+
+**Root cause:** On desktop the button appears only on **hover**. Touch screens can't hover, so a `@media (hover: none)` rule showed it permanently.
+
+**Fix**
+- First attempt (`ccfaaba`): a small round ✓ in the corner on touch screens. Rejected by the product owner as still cluttered.
+- Final (`da01f80`): the quick button is **hidden on touch screens**. Touch users change status in the movie window (tap the poster). Desktop hover behaviour is unchanged.
+
+**Verification:** Touch emulation: the button's `display` is `none`; desktop: it still appears on hover; Playwright's *"Mark watched" quick action* test (desktop Chromium) still passes.
+
+---
+
+<a id="bug-013"></a>
+## BUG-013 — iPhone Safari zooms in when a text field is tapped
+
+| | |
+|---|---|
+| **Severity** | Low — the user has to pinch back out after typing |
+| **Area** | Frontend (`LandingPage.css`, `MovieModal.css`, `SearchPanel.css`) |
+| **Found by** | Phone-size audit (27 Nov 2026) |
+
+**Steps to reproduce**
+1. On an iPhone, tap the Email field on the sign-in page, or the review box in the movie window.
+
+**Expected:** The keyboard opens and the page stays the same size.
+
+**Actual:** Safari zooms the page in.
+
+**Root cause:** iOS Safari automatically zooms into form fields whose font size is under **16 px**. The sign-in fields were 15 px, the review box 14 px and the status dropdown 13 px.
+
+**Fix:** These fields use 16 px on screens under 560 px (900 px for the sign-in page). Desktop sizes are unchanged.
+
+**Verification:** Computed font sizes in 375 px emulation are 16 px; checked on a real phone before pushing.
+
+---
+
 ## Investigated — not bugs
 
 | Report | Finding |
@@ -273,3 +412,5 @@ The original casing is still stored and shown. No server change was needed: the 
 | Postman run failed with **"Request could not be sent"** and URL `http://{{base_url}}/health` | Test setup, not an app bug. The run had **Environment: none**, so `{{base_url}}` was never filled in. Selecting "Cinilist – local" fixed it. |
 | DBCode (VS Code extension) spun forever when connecting to Postgres | Third-party tool problem. Postgres was confirmed reachable on `localhost` and `127.0.0.1` port 5432 (`pg_isready`, `psql`). TablePlus and `psql` connected fine. |
 | API "stopped working" partway through a session | The dev server had been stopped from outside (the app restarted only the client). Restarting the API fixed it; no code fault. |
+| Movies appear in a **random order** when viewing the database | Expected. Ids are random UUIDs and SQL tables have no built-in order; the app sorts with `ORDER BY`. Sort by `created_at` to see them in the order they were added. |
+| Neon's **Connect** dialog still showed the old password after a reset | Cached dialog in Neon's dashboard. Reloading the page showed the new one. |

@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.1 (MVP, as built)
+**Version:** 1.2 (MVP, as built and live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -13,6 +13,7 @@
 |---|---|
 | 1.0 | Original MVP specification. |
 | 1.1 | Updated to match the built application. Every change is listed below. |
+| 1.2 | Launch readiness (27 Nov 2026): sign-in rate limit, TMDB attribution, phone and touch-screen layouts. Listed under *Changes in v1.2*. |
 
 ### Changes from v1.0
 
@@ -34,6 +35,15 @@
 | 14 | 6.2 Errors | `502` on TMDB upstream error | `502 Could not reach TMDB` only after **5 automatic retries**; the modal offers **Try again** | Network was resetting TMDB connections (see BUG-001) |
 | 15 | 7 Testing | Postman *or* Bruno | **Postman** collection + environment in `tests/postman/`; also runs with Newman | Tool chosen |
 | 16 | 3.1 / 5 Usernames | Usernames unique (exact match only) | Usernames unique **regardless of case**: "Bob" blocks "bob". Enforced by the unique index `users_username_lower_idx` on `LOWER(username)`; the original casing is still stored and shown | Prevents look-alike names and impersonation (see BUG-008) |
+
+### Changes in v1.2
+
+| # | Section | v1.1 said | v1.2 (as built) | Why |
+|---|---|---|---|---|
+| 17 | 3.1 / 6.1 Sign in | No limit on failed sign-ins | After **10 wrong passwords** for the same email + IP within **15 minutes**, `POST /api/auth/login` returns **`429`** "Too many failed sign-in attempts. Try again in 15 minutes." Only wrong passwords count | Stops password guessing before the site is shared (see BUG-009) |
+| 18 | 3.1 / 3.2 Attribution | Not mentioned | A TMDB credit ("This product uses the TMDB API but is not endorsed or certified by TMDB", linking to themoviedb.org) under the sign-in card and at the bottom of Home (`TmdbCredit.jsx`) | Required by TMDB's API terms of use |
+| 19 | 2.4 Responsive layout | Desktop layout only | Layout rules for phones and touch screens (new §2.4) | The site is shared with friends who use phones and iPads (see BUG-010, BUG-011, BUG-013) |
+| 20 | 3.2 Quick action | **✓ Mark watched** on My List cards | Shown on **hover** only, so **not available on touch screens**; there, status is changed in the movie modal | The always-visible bar covered posters on touch screens (see BUG-012) |
 
 ---
 
@@ -87,6 +97,16 @@
   - An amber **Search** button on the right that also opens the search panel.
 - **Active link:** cream (`#DDD3CA`) pill fill with dark text.
 
+### 2.4 Responsive Layout (phones & touch screens)
+- **Under 900 px** (landing page): one column. Brand, headline and subtitle on top, the sign-in card below; the film strip, poster stack and value pillars are hidden.
+- **Under 560 px** (home, search, modal):
+  - Top bar stays on one line; long usernames are truncated with "…".
+  - Row titles 26 px; search posters 60 px; the search status dropdown is a fixed 36 px ▾ so **+ Add to My List** stays on one line.
+  - Modal: smaller backdrop and padding.
+- **Text fields are 16 px on phones**, so iOS Safari doesn't zoom in when one is tapped.
+- **Touch screens** (`@media (hover: none)`): hover-only controls (the **✓ Mark watched** quick action) are hidden.
+- Desktop (≥ 900 px) is unchanged.
+
 ---
 
 ## 3. User Flows & Functional Requirements
@@ -97,6 +117,8 @@
   - **Register Form:** Requires `username` (**3–30 characters: letters, numbers, underscores**; unique **regardless of case**, so "Bob" and "bob" can't both exist), `email` (valid format, unique, stored lowercase), `password` (8–72 characters), and **Confirm Password** (must match).
   - **Sign In Form:** Accepts `email` (case-insensitive) and `password`.
   - **Validation & Feedback:** Clear inline errors in `#DFA86A` for invalid fields, duplicate accounts, or wrong credentials, without page reloads. Wrong password and unknown email show the **same** generic message.
+  - **Brute-force protection:** after 10 wrong passwords for one email from one IP within 15 minutes, sign-in is refused with *"Too many failed sign-in attempts. Try again in 15 minutes."* until the window passes.
+  - **TMDB credit** below the card (see §3.2).
   - **Session Handling:** On successful sign-in/register, the backend issues a signed JWT (7-day expiry). The client stores it in `localStorage` and redirects to `/home`. Authenticated users visiting `/` are redirected to `/home`; signed-out users visiting `/home` are redirected to `/`. An invalid or expired token is cleared.
 
 ### 3.2 Home Dashboard (`/home`)
@@ -109,10 +131,11 @@ Cinilist stacks lists vertically in full-width horizontal rows:
 2. **Row 2 — My List (`status = 'planning'`):**
    - Header: `MY LIST` + subtitle *"Movies planned to watch"* + `SEE ALL` / `SHOW LESS`.
    - Cards ordered by most recently added (`created_at DESC`).
-   - Quick action: **✓ Mark watched** (moves the card into *Recently Watched* instantly), or click the card to open the **Movie Details Modal**.
+   - Quick action: **✓ Mark watched** on hover (moves the card into *Recently Watched* instantly; **desktop only**, hidden on touch screens), or click/tap the card to open the **Movie Details Modal**.
    - Empty State: *"Nothing planned yet — search a movie and add it to your list."*
 3. **Row 3 — Watching & Dropped:**
    - Compact filter pills (`Watching`, `Dropped`, each with a count) below *My List*.
+4. **Footer:** TMDB credit, *"Movie data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB."*
 
 ### 3.3 Movie Search Panel (on `/home`)
 - **Opening:** The **Search** pill or the amber **Search** button opens a search bar **directly below the navbar**. **Close** or `Esc` closes it.
@@ -161,6 +184,7 @@ cinilist/
 │       │   ├── SearchPanel.jsx/.css # Debounced TMDB search below the navbar
 │       │   ├── MovieRow.jsx/.css  # Horizontal row + SEE ALL + empty states
 │       │   ├── MovieCard.jsx      # 2:3 poster card + rating badge + Mark watched
+│       │   ├── TmdbCredit.jsx     # TMDB attribution line (landing + home)
 │       │   └── MovieModal.jsx/.css # Status, 1-10 rating, review editor, remove
 │       ├── styles/
 │       │   └── globals.css        # Palette variables & base typography
@@ -265,7 +289,7 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 | Method | Endpoint | Body / Params | Success Response | Error Codes |
 |---|---|---|---|---|
 | `POST` | `/api/auth/register` | `{ username, email, password }` | `201 Created { token, user }` | `400` Validation error, `409` Duplicate email/username |
-| `POST` | `/api/auth/login` | `{ email, password }` | `200 OK { token, user }` | `400` Missing fields, `401` Invalid credentials |
+| `POST` | `/api/auth/login` | `{ email, password }` | `200 OK { token, user }` | `400` Missing fields, `401` Invalid credentials, `429` Too many failed sign-in attempts (10 per email + IP per 15 min) |
 | `GET` | `/api/auth/me` | Header: `Bearer <token>` | `200 OK { user }` | `401` Missing/expired/invalid token |
 
 `user` = `{ id, username, email, createdAt }`. The password hash is never returned.
@@ -311,12 +335,14 @@ Run in the Postman app (**Run collection**) or from a terminal:
 `npx newman run Cinilist.postman_collection.json -e Cinilist-local.postman_environment.json`
 
 ### 7.2 End-to-End Browser Testing (Playwright) — `tests/`
-1. **`auth.spec.js`** (13 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected.
+1. **`auth.spec.js`** (14 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected; after 10 wrong passwords even the right one is refused (`429`).
 2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
 3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
 4. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
 
 Run with `cd tests && npx playwright test` (starts the API and client if needed).
+
+All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) are checked by hand: Chrome device emulation (375 × 812), then a real phone on the same Wi-Fi as the dev machine before pushing.
 
 ---
 
@@ -327,4 +353,5 @@ Run with `cd tests && npx playwright test` (starts the API and client if needed)
 | 1 | **Database & Auth Backend:** `users` table, `/api/auth/register`, `/login`, `/me`, `LandingPage.jsx` connected; verified with Postman + `auth.spec.js`. | ✅ Done |
 | 2 | **TMDB Search Integration:** `/api/tmdb/search` and `/movie/:tmdbId` proxy; search panel with the pill navbar; edge cases (empty search, special characters). | ✅ Done |
 | 3 | **Movie Library CRUD & Stacked Home Rows:** `user_movies` table, `/api/movies` endpoints, `HomePage.jsx` with **Recently Watched**, **My List** and Watching/Dropped filters. | ✅ Done |
-| 4 | **Ratings, Reviews & Full E2E Suite:** `MovieModal.jsx` (status transitions, `1–10` ratings, reviews); full Postman collection (49/49, 87/87) and Playwright suite (21/21); bugs logged with reproduction steps and root causes in `docs/BUG_LOG.md`. | ✅ Done |
+| 4 | **Ratings, Reviews & Full E2E Suite:** `MovieModal.jsx` (status transitions, `1–10` ratings, reviews); full Postman collection (49/49, 87/87) and Playwright suite (21/21, now 22/22); bugs logged with reproduction steps and root causes in `docs/BUG_LOG.md`. | ✅ Done |
+| 5 | **Launch & Sharing:** deployed (Neon + Render + Vercel); sign-in rate limit; TMDB attribution; phone and touch-screen layouts; secrets rotated after exposure. Live at https://cinilist.vercel.app. | ✅ Done (27 Nov 2026) |

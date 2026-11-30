@@ -12,6 +12,18 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "server", "run", "dev"],
       "port": 5001
+    },
+    {
+      "name": "phone-test-api",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "IP=$(ipconfig getifaddr en0) && PORT=5002 CLIENT_ORIGIN=http://$IP:5180 npm --prefix server run dev"],
+      "port": 5002
+    },
+    {
+      "name": "phone-test-site",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "IP=$(ipconfig getifaddr en0) && VITE_API_URL=http://$IP:5002/api npm --prefix client run dev -- --host --port 5180 --strictPort"],
+      "port": 5180
     }
   ]
 }
