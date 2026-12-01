@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.6 (as built; v1.5 is live at https://cinilist.vercel.app)
+**Version:** 1.6 (as built and live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
