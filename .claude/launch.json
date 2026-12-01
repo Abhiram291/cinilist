@@ -22,7 +22,7 @@
     {
       "name": "phone-test-site",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "IP=$(ipconfig getifaddr en0) && VITE_API_URL=http://$IP:5002/api npm --prefix client run dev -- --host --port 5180 --strictPort"],
+      "runtimeArgs": ["-c", "API_PROXY_TARGET=http://localhost:5002 npm --prefix client run dev -- --host --port 5180 --strictPort"],
       "port": 5180
     }
   ]
