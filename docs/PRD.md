@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.5 (MVP, as built; v1.4 is live at https://cinilist.vercel.app)
+**Version:** 1.5 (MVP, as built and live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -189,13 +189,14 @@ Clicking any movie card or search result opens a modal where the user can:
 cinilist/
 ├── client/                        # React + Vite frontend (http://localhost:5173)
 │   ├── index.html                 # Google Fonts (Bebas Neue + Inter)
-│   ├── vite.config.js
+│   ├── vite.config.js             # Passes /api to the local API
+│   ├── vercel.json                # Production: /api → Render (+ secret header), security headers, SPA fallback
 │   ├── package.json
 │   ├── .env                       # nothing needed: /api is passed to localhost:5001 by vite.config.js
 │   └── src/
 │       ├── main.jsx
 │       ├── App.jsx                # Routes: "/", "/home" (+ ProtectedRoute); others → "/"
-│       ├── api.js                 # fetch wrapper: auth header, ApiError, abort signals
+│       ├── api.js                 # fetch wrapper: access token in memory, silent refresh, wake-up retry, ApiError
 │       ├── context/
 │       │   └── AuthContext.jsx    # Session state & auth helpers
 │       ├── lib/
@@ -207,6 +208,7 @@ cinilist/
 │       │   ├── MovieRow.jsx/.css  # Horizontal row + SEE ALL + empty states
 │       │   ├── MovieCard.jsx      # 2:3 poster card + rating badge + Mark watched
 │       │   ├── TmdbCredit.jsx     # TMDB attribution line (landing + home)
+│       │   ├── ServerWaking.jsx   # "Waking up the server…" notice (BUG-014)
 │       │   └── MovieModal.jsx/.css # Status, 1-10 rating, review editor, remove
 │       ├── styles/
 │       │   └── globals.css        # Palette variables & base typography
@@ -215,17 +217,23 @@ cinilist/
 │           └── HomePage.jsx/.css
 ├── server/                        # Node.js + Express backend (http://localhost:5001)
 │   ├── package.json               # dev, start, db:init
-│   ├── .env                       # PORT, DATABASE_URL, JWT_SECRET, JWT_EXPIRES_IN,
-│   │                              # CLIENT_ORIGIN, TMDB_API_KEY (git-ignored)
-│   ├── index.js                   # Express app: CORS, JSON, routes, error handler
+│   ├── .env                       # PORT, DATABASE_URL, JWT_SECRET, CLIENT_ORIGIN,
+│   │                              # PROXY_SECRET (production), TMDB_API_KEY (git-ignored)
+│   ├── index.js                   # Express app: helmet, proxy gate, CORS, JSON, routes, error handler
 │   ├── db/
 │   │   ├── index.js               # PostgreSQL connection pool (pg)
 │   │   └── schema.sql             # DDL tables & constraints (safe to re-run)
+│   ├── lib/
+│   │   ├── sessions.js            # Access + refresh tokens: issue, rotate, revoke
+│   │   ├── proxy.js               # Requires Vercel's secret header when PROXY_SECRET is set
+│   │   ├── security.js            # [security] log lines, per-IP rate limiters
+│   │   ├── passwords.js           # Have I Been Pwned breach check
+│   │   └── tmdb.js                # Shared TMDB client (with retries)
 │   ├── middleware/
-│   │   └── auth.js                # JWT verification
+│   │   └── auth.js                # Access-token verification
 │   └── routes/
-│       ├── auth.js                # Register, login, current user (/me)
-│       ├── tmdb.js                # TMDB proxy (search + details, with retries)
+│       ├── auth.js                # Register, login, /me, refresh, logout, logout-all
+│       ├── tmdb.js                # TMDB proxy (search + details)
 │       └── movies.js              # CRUD for user movie entries
 ├── tests/                         # Automated QA suite
 │   ├── playwright.config.js       # Starts API + client if not running
@@ -235,12 +243,15 @@ cinilist/
 │   │   ├── search-and-list.spec.js
 │   │   ├── review-and-status.spec.js
 │   │   └── persistence.spec.js
+│   ├── security/
+│   │   └── security-checks.mjs    # 52 security regression checks (local only)
 │   └── postman/
 │       ├── Cinilist.postman_collection.json
 │       └── Cinilist-local.postman_environment.json
 └── docs/
     ├── PRD.md
-    └── BUG_LOG.md
+    ├── BUG_LOG.md
+    └── THREAT_MODEL.md
 ```
 
 **Server environment variables:** `PORT` (5001), `DATABASE_URL`, `JWT_SECRET`, `CLIENT_ORIGIN` (allowed CORS origin, local only), `PROXY_SECRET` (production: same value as `ORIGIN_SECRET` in Vercel), `TMDB_API_KEY` (v3 API key or v4 read access token).
