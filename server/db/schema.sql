@@ -47,3 +47,24 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 
 CREATE INDEX IF NOT EXISTS refresh_tokens_user_idx ON refresh_tokens (user_id);
 CREATE INDEX IF NOT EXISTS refresh_tokens_family_idx ON refresh_tokens (family_id);
+
+-- Admin page. Only accounts with is_admin = true can use /api/admin/*.
+-- It can't be set through the website: run
+--   UPDATE users SET is_admin = true WHERE email = '...';
+-- by hand in the database.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+
+-- Security events ([security] log lines) kept for 30 days for the admin page.
+-- details never holds passwords or tokens; emails are masked.
+CREATE TABLE IF NOT EXISTS security_events (
+    id          BIGSERIAL PRIMARY KEY,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    event       VARCHAR(40) NOT NULL,
+    ip          VARCHAR(64),
+    method      VARCHAR(10),
+    path        VARCHAR(200),
+    details     JSONB NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS security_events_created_idx ON security_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS security_events_event_idx ON security_events (event, created_at DESC);

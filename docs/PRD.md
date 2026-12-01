@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.5 (MVP, as built and live at https://cinilist.vercel.app)
+**Version:** 1.6 (as built; v1.5 is live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -17,6 +17,7 @@
 | 1.3 | Security hardening (30 Nov 2026) from the threat model (`docs/THREAT_MODEL.md`). Listed under *Changes in v1.3*. |
 | 1.4 | Security hardening part 2 (30 Nov 2026): stronger passwords, per-user movie cap, titles from TMDB (SEC-007 to SEC-009). Rows 28–30. |
 | 1.5 | Access + refresh tokens and the `/api` proxy through Vercel (SEC-006). Rows 31–35. |
+| 1.6 | **Admin page** (`/admin`, admin only): overview, users, security events, health; two safe user actions. Rows 36–39, §6.4. |
 
 ### Changes from v1.0
 
@@ -66,6 +67,10 @@
 | 33 | 6.1 Auth API | — | `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/logout-all`; cookie endpoints need `X-Requested-With: cinilist` (CSRF) | SEC-006 |
 | 34 | 5 Schema | — | `refresh_tokens` table (`user_id`, `family_id`, `token_hash`, `expires_at`, `used_at`, `revoked_at`) | SEC-006 |
 | 35 | 2 / 4 Cold start | — | On 502/503/504 the website wakes the API (direct request to Render's `/api/health`), retries for up to 90 s and shows **"Waking up the server…"** | Through the proxy a sleeping Render answers 502 instead of waiting (BUG-014) |
+| 36 | 3.3 Admin | — | **Admin page at `/admin`** for accounts with `users.is_admin = true` (set by hand in the database; impossible through the site). Tabs: **Overview** (users, sign-ups, movies by status, most added, signed-in devices, DB size vs 1 GB), **Users** (search; joined, movies, last active, devices; no passwords or reviews), **Security** (stored events, filters), **Health** (API, DB, TMDB). An **Admin** link appears in the home header for admins only | Site owner needs to see usage and security at a glance |
+| 37 | 3.3 Admin actions | — | **Sign out everywhere** and **Temporary password** (random 12-character password shown once; user signed out everywhere). Both confirm first and are logged as `admin_action`. No deleting users | Help a locked-out friend without editing Neon by hand |
+| 38 | 4 / 7 Security events | Console only | Every `[security]` event is also saved in `security_events` for **30 days**; at most 300 saved per minute (flood guard) | Render's logs are short-lived; the admin page needs to filter them |
+| 39 | 6.4 Admin API | — | `/api/admin/*` answers **404** to anyone who isn't an admin (as if it didn't exist; logged `admin_denied`), `401` only for an expired token; 120 requests per IP per minute | Don't advertise the admin area; still let the admin's page renew its token |
 
 ---
 
@@ -189,14 +194,13 @@ Clicking any movie card or search result opens a modal where the user can:
 cinilist/
 ├── client/                        # React + Vite frontend (http://localhost:5173)
 │   ├── index.html                 # Google Fonts (Bebas Neue + Inter)
-│   ├── vite.config.js             # Passes /api to the local API
-│   ├── vercel.json                # Production: /api → Render (+ secret header), security headers, SPA fallback
+│   ├── vite.config.js
 │   ├── package.json
 │   ├── .env                       # nothing needed: /api is passed to localhost:5001 by vite.config.js
 │   └── src/
 │       ├── main.jsx
 │       ├── App.jsx                # Routes: "/", "/home" (+ ProtectedRoute); others → "/"
-│       ├── api.js                 # fetch wrapper: access token in memory, silent refresh, wake-up retry, ApiError
+│       ├── api.js                 # fetch wrapper: auth header, ApiError, abort signals
 │       ├── context/
 │       │   └── AuthContext.jsx    # Session state & auth helpers
 │       ├── lib/
@@ -208,7 +212,6 @@ cinilist/
 │       │   ├── MovieRow.jsx/.css  # Horizontal row + SEE ALL + empty states
 │       │   ├── MovieCard.jsx      # 2:3 poster card + rating badge + Mark watched
 │       │   ├── TmdbCredit.jsx     # TMDB attribution line (landing + home)
-│       │   ├── ServerWaking.jsx   # "Waking up the server…" notice (BUG-014)
 │       │   └── MovieModal.jsx/.css # Status, 1-10 rating, review editor, remove
 │       ├── styles/
 │       │   └── globals.css        # Palette variables & base typography
@@ -217,23 +220,17 @@ cinilist/
 │           └── HomePage.jsx/.css
 ├── server/                        # Node.js + Express backend (http://localhost:5001)
 │   ├── package.json               # dev, start, db:init
-│   ├── .env                       # PORT, DATABASE_URL, JWT_SECRET, CLIENT_ORIGIN,
-│   │                              # PROXY_SECRET (production), TMDB_API_KEY (git-ignored)
-│   ├── index.js                   # Express app: helmet, proxy gate, CORS, JSON, routes, error handler
+│   ├── .env                       # PORT, DATABASE_URL, JWT_SECRET, JWT_EXPIRES_IN,
+│   │                              # CLIENT_ORIGIN, TMDB_API_KEY (git-ignored)
+│   ├── index.js                   # Express app: CORS, JSON, routes, error handler
 │   ├── db/
 │   │   ├── index.js               # PostgreSQL connection pool (pg)
 │   │   └── schema.sql             # DDL tables & constraints (safe to re-run)
-│   ├── lib/
-│   │   ├── sessions.js            # Access + refresh tokens: issue, rotate, revoke
-│   │   ├── proxy.js               # Requires Vercel's secret header when PROXY_SECRET is set
-│   │   ├── security.js            # [security] log lines, per-IP rate limiters
-│   │   ├── passwords.js           # Have I Been Pwned breach check
-│   │   └── tmdb.js                # Shared TMDB client (with retries)
 │   ├── middleware/
-│   │   └── auth.js                # Access-token verification
+│   │   └── auth.js                # JWT verification
 │   └── routes/
-│       ├── auth.js                # Register, login, /me, refresh, logout, logout-all
-│       ├── tmdb.js                # TMDB proxy (search + details)
+│       ├── auth.js                # Register, login, current user (/me)
+│       ├── tmdb.js                # TMDB proxy (search + details, with retries)
 │       └── movies.js              # CRUD for user movie entries
 ├── tests/                         # Automated QA suite
 │   ├── playwright.config.js       # Starts API + client if not running
@@ -243,15 +240,12 @@ cinilist/
 │   │   ├── search-and-list.spec.js
 │   │   ├── review-and-status.spec.js
 │   │   └── persistence.spec.js
-│   ├── security/
-│   │   └── security-checks.mjs    # 52 security regression checks (local only)
 │   └── postman/
 │       ├── Cinilist.postman_collection.json
 │       └── Cinilist-local.postman_environment.json
 └── docs/
     ├── PRD.md
-    ├── BUG_LOG.md
-    └── THREAT_MODEL.md
+    └── BUG_LOG.md
 ```
 
 **Server environment variables:** `PORT` (5001), `DATABASE_URL`, `JWT_SECRET`, `CLIENT_ORIGIN` (allowed CORS origin, local only), `PROXY_SECRET` (production: same value as `ORIGIN_SECRET` in Vercel), `TMDB_API_KEY` (v3 API key or v4 read access token).
@@ -348,6 +342,21 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 
 `movie` = `{ id, tmdbId, title, posterPath, releaseYear, status, rating, review, completedAt, createdAt, updatedAt }`.
 
+### 6.4 Admin Endpoints (admin only)
+
+All need `Authorization: Bearer <token>` of an account with `is_admin = true`. Anyone else gets `404` (same as an unknown route).
+
+| Method | Endpoint | Body / Params | Success Response |
+|---|---|---|---|
+| `GET` | `/api/admin/overview` | — | `200 { users, movies: { total, last7, byStatus }, topMovies, activeSignIns, database: { bytes, limitBytes, percent } }` |
+| `GET` | `/api/admin/users` | `?q=` (username or email, max 200 rows) | `200 { users: [{ id, username, email, createdAt, isAdmin, movies, lastActive, devices }] }` |
+| `GET` | `/api/admin/events` | `?since=1h|24h|7d|30d&event=&ip=` (max 200 rows) | `200 { events: [{ id, time, event, ip, method, path, details }], counts }` |
+| `GET` | `/api/admin/health` | — | `200 { api, database, tmdb }` |
+| `POST` | `/api/admin/users/:id/sign-out` | `X-Requested-With: cinilist` | `204` (all the user's refresh tokens revoked) |
+| `POST` | `/api/admin/users/:id/temp-password` | `X-Requested-With: cinilist` | `200 { password }` (shown once; user signed out everywhere) |
+
+`user` objects from `/api/auth/*` now include `isAdmin`.
+
 Other: unknown `/api/*` routes return `404` JSON; malformed JSON bodies return `400`.
 
 ---
@@ -374,12 +383,13 @@ Run in the Postman app (**Run collection**) or from a terminal:
 1. **`auth.spec.js`** (19 tests): register → lands on `/home` → reload keeps the session → Logout → `/`; inline validation; duplicate email/username, including a username that differs only in case; generic login errors; protected `/home`; tampered token is rejected; after 10 wrong passwords even the right one is refused (`429`); 9-character and breached passwords refused; the refresh cookie is HttpOnly and no token is in `localStorage`; logout revokes the refresh token on the server; an expired access token is renewed silently; a forged refresh cookie is rejected.
 2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
 3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
-4. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
+4. **`e2e/admin.spec.js`** (4 tests): a normal user has no Admin link, `/admin` sends them home and the API answers 404; the admin sees all four tabs and finds a user; **Sign out everywhere** logs the other user's browser out; a **temporary password** replaces the old one.
+5. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
 
 Run with `cd tests && npx playwright test` (starts the API and client if needed).
 
 ### 7.3 Security regression checks — `tests/security/`
-`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 52 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, access/refresh tokens (cookie flags, rotation, reuse, logout, CSRF header), the production proxy secret, titles from TMDB, the 5,000-movie cap, and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
+`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 76 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, access/refresh tokens (cookie flags, rotation, reuse, logout, CSRF header), the production proxy secret, titles from TMDB, the 5,000-movie cap, the admin API (hidden from non-admins, no password hashes, actions work and are logged, flood guard on stored events), and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
 
 All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) are checked by hand: Chrome device emulation (375 × 812), then a real phone on the same Wi-Fi as the dev machine before pushing.
 

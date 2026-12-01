@@ -3,7 +3,7 @@ import bcrypt from 'bcrypt'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { query } from '../db/index.js'
 import { requireAuth } from '../middleware/auth.js'
-import { ipLimiter, maskEmail, securityLog } from '../lib/security.js'
+import { ipLimiter, maskEmail, securityLog, requireAppHeader } from '../lib/security.js'
 import { breachCount } from '../lib/passwords.js'
 import { issueSession, rotateSession, endSession, endAllSessions } from '../lib/sessions.js'
 
@@ -52,16 +52,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MIN_PASSWORD = 10 // was 8 before SEC-007; older accounts keep their passwords
 const MAX_PASSWORD = 72 // bcrypt ignores bytes past 72
 
-// Cookie-based endpoints (refresh, logout) also require this header. A plain
-// form or link on another site can't add it, which is a second CSRF guard on
-// top of the SameSite=Strict cookie.
-function requireAppHeader(req, res, next) {
-  if (req.get('X-Requested-With') !== 'cinilist') {
-    securityLog('csrf_header_missing', req)
-    return res.status(403).json({ error: 'Missing X-Requested-With header' })
-  }
-  next()
-}
 
 // Never send password_hash back to the client.
 const publicUser = (row) => ({
@@ -69,6 +59,7 @@ const publicUser = (row) => ({
   username: row.username,
   email: row.email,
   createdAt: row.created_at,
+  isAdmin: row.is_admin === true,
 })
 
 // POST /api/auth/register  { username, email, password }
@@ -106,7 +97,7 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     const { rows } = await query(
       `INSERT INTO users (username, email, password_hash)
        VALUES ($1, $2, $3)
-       RETURNING id, username, email, created_at`,
+       RETURNING id, username, email, created_at, is_admin`,
       [username, email, passwordHash]
     )
 
@@ -140,7 +131,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
     }
 
     const { rows } = await query(
-      'SELECT id, username, email, password_hash, created_at FROM users WHERE email = $1',
+      'SELECT id, username, email, password_hash, created_at, is_admin FROM users WHERE email = $1',
       [email]
     )
     const user = rows[0]
@@ -165,7 +156,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
     const { rows } = await query(
-      'SELECT id, username, email, created_at FROM users WHERE id = $1',
+      'SELECT id, username, email, created_at, is_admin FROM users WHERE id = $1',
       [req.userId]
     )
     if (!rows[0]) return res.status(401).json({ error: 'User no longer exists' })
@@ -183,7 +174,7 @@ router.post('/refresh', requireAppHeader, async (req, res, next) => {
     if (!result.accessToken) {
       return res.status(result.status).json({ error: result.error, ...(result.retry && { retry: true }) })
     }
-    const { rows } = await query('SELECT id, username, email, created_at FROM users WHERE id = $1', [
+    const { rows } = await query('SELECT id, username, email, created_at, is_admin FROM users WHERE id = $1', [
       result.userId,
     ])
     if (!rows[0]) return res.status(401).json({ error: 'User no longer exists' })

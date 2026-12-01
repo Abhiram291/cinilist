@@ -37,6 +37,7 @@
 }
 
 .home__logout:hover { border-color: var(--clr-amber); color: var(--clr-amber); }
+a.home__logout { text-decoration: none; }
 
 .home__rows {
   display: flex;

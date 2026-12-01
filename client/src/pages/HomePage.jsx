@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../api'
 import { newestFirst } from '../lib/movies'
@@ -126,6 +126,11 @@ export default function HomePage() {
         </span>
         <div className="home__user">
           <span data-testid="current-username">{user.username}</span>
+          {user.isAdmin && (
+            <Link to="/admin" className="home__logout">
+              Admin
+            </Link>
+          )}
           <button type="button" className="home__logout" onClick={handleLogout}>
             Log out
           </button>

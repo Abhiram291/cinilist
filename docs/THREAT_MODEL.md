@@ -1,6 +1,6 @@
 # Cinilist — Threat Model
 
-**Version:** 1.4 · **Date:** 1 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.5)
+**Version:** 1.4 · **Date:** 30 Nov 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.3)
 
 | Version | Change |
 |---|---|
@@ -8,7 +8,7 @@
 | 1.1 | Fixes SEC-001 to SEC-005 applied and verified; 2FA on GitHub and Vercel; Dependabot and secret scanning on. Statuses below updated |
 | 1.2 | SEC-007 to SEC-009: password rules (S2), movie cap (D3), titles from TMDB (T4). S4 (real logout) to be redone as access + refresh tokens; I4 (DB role) deferred |
 | 1.3 | SEC-006: access + refresh tokens, `/api` proxied through Vercel with a secret header. S4 and A4 updated |
-| 1.4 | Brought up to date with the code: entry points (§5) now list the refresh/logout endpoints and the current password and movie rules; E4 (CSRF) describes the refresh cookie and its guards |
+| 1.4 | **Admin page** added: new entry point `/api/admin/*`, new threats E5–E6, I9, D6 |
 **Method:** data-flow diagram + STRIDE, with each threat rated by likelihood × impact. Several threats were **confirmed by testing the local API** (marked ✔ *confirmed*); nothing was attacked on the live site.
 
 **How to use this document:** it answers *"what could go wrong, and how bad would it be?"* The **Open risks** list (§7) is the work queue, and the **Test plan** (§8) is what to try next. Findings that turn out real get a `SEC-` entry in `BUG_LOG.md`.
@@ -86,18 +86,16 @@
 
 | Entry point | Auth | Input the attacker controls | Existing protections |
 |---|---|---|---|
-| `POST /api/auth/register` | none | username, email, password | Validation (formats; password 10–72 and not in the HIBP breach list), neutral 409 for a taken email, case-insensitive username index, **10 sign-ups per IP per hour**, JSON body ≤ 100 kB |
+| `POST /api/auth/register` | none | username, email, password | Validation (formats, lengths 8–72), 409 on duplicates, case-insensitive username index, JSON body ≤ 100 kB |
 | `POST /api/auth/login` | none | email, password | bcrypt (cost 12), one generic error message, **rate limit 10 wrong per email+IP per 15 min** |
-| `GET /api/auth/me` | JWT | token | `jwt.verify` with the server secret (HS256); only 15-minute access tokens (`typ: access`) accepted |
-| `POST /api/auth/refresh` | refresh cookie | cookie, headers | `X-Requested-With: cinilist` required; cookie HttpOnly, SameSite=Strict, path `/api/auth`; stored as a SHA-256 hash; rotated on every use, reuse revokes the sign-in |
-| `POST /api/auth/logout`, `/logout-all` | refresh cookie / JWT | cookie, token, headers | `X-Requested-With: cinilist` required; revokes refresh tokens on the server |
-| `GET /api/tmdb/search?q=` | JWT | q (≤ 100 chars), page (1–500) | Auth required, server-side key, adult filter, **100 calls per IP per minute** |
+| `GET /api/auth/me` | JWT | token | `jwt.verify` with the server secret (HS256) |
+| `GET /api/tmdb/search?q=` | JWT | q (≤ 100 chars), page (1–500) | Auth required, server-side key, adult filter |
 | `GET /api/tmdb/movie/:id` | JWT | id | Must be 1–10 digits (blocks path tricks / SSRF) |
 | `GET /api/movies` | JWT | status filter | Whitelisted statuses; always `WHERE user_id = <token's user>` |
-| `POST /api/movies` | JWT | tmdbId, status, rating, review | Type/format checks; title, poster and year fetched from TMDB (any sent in the body are ignored); parameterised SQL; unique per user+movie; 5,000 movies per user |
+| `POST /api/movies` | JWT | tmdbId, title, posterPath, releaseYear, status, rating, review | Type/format checks; parameterised SQL; unique per user+movie |
 | `PATCH/DELETE /api/movies/:id` | JWT | id, status, rating, review | UUID check; `WHERE id = $1 AND user_id = $2` → 404 for others' movies |
-| `GET /api/health` | none | — | Returns only `ok/degraded`; the one path Render answers without the proxy secret |
-| Render directly (`cinilist-api.onrender.com`) | none | any request | 403 unless Vercel's `x-origin-secret` header matches `PROXY_SECRET` |
+| `GET /api/health` | none | — | Returns only `ok/degraded` |
+| `/api/admin/*` (overview, users, events, health, sign-out, temp-password) | JWT + `is_admin` | user id, search text, event filters | `is_admin` read from the DB on every request; 404 for non-admins (logged `admin_denied`); 120 req/IP/min; POSTs need `X-Requested-With`; parameterised SQL; no password hashes or reviews returned |
 | The website (Vercel) | none | URL | React escapes all text; no `dangerouslySetInnerHTML` |
 | GitHub repo (public) | read: anyone | — | Secrets git-ignored; first commit scanned clean |
 | Hosting dashboards | account login | — | Depends on account security (2FA) |
@@ -146,6 +144,7 @@
 | I5 | Error messages leaking internals | Error handler returns "Something went wrong" for 500s | L | L | Low | ✅ |
 | I6 | **Server fingerprinting** | `helmet` removes `X-Powered-By` (SEC-003) | L | L | Low | ✅ |
 | I7 | **TMDB key exposed** | Key stays on the server; not in the website bundle | L | M | Low | ✅ |
+| I9 | **Admin page shows personal data** (emails, IPs in events) | Only the admin; IPs kept 30 days; emails in events masked; no reviews or hashes | L | M | Low | ✅ |
 | I8 | **Secrets in the public repo / git history** | `.gitignore`; scanned at first commit; GitHub **secret scanning + push protection** on | L | H | Low | 🔍 Re-scan full history (gitleaks) |
 
 ### D — Denial of service (making it unusable)
@@ -157,6 +156,7 @@
 | D3 | **Storage exhaustion** (Neon free 0.5 GB): unlimited movies per user × unlimited users | Review ≤ 2,000 chars; JSON ≤ 100 kB | L | M | Low–Medium | ✅ **SEC-008:** 5,000 movies per user |
 | D4 | **TMDB quota abuse** through our proxy, getting the key throttled or banned | Requires an account; 100 requests per IP per minute (SEC-002) | L | M | Low | ✅ |
 | D5 | **Data loss** (accidental delete, bad migration) | Neon's built-in restore window | L | H | Medium | 🔍 Check Neon's restore period; no exported backups |
+| D6 | **Security events fill the database** during an attack | At most 300 stored per minute; 30-day retention | L | M | Low | ✅ Flood guard tested |
 
 ### E — Elevation of privilege (getting more power than allowed)
 
@@ -165,7 +165,9 @@
 | E1 | **XSS → act as the user** (call the API from the page) | React escaping; no HTML injection points; **strict CSP** (SEC-003) | L | H | Low | ✅ Injected test script blocked by the CSP |
 | E2 | **Clickjacking** (site loaded invisibly in another page's frame) | `X-Frame-Options: DENY` + `frame-ancestors 'none'` (SEC-003) | L | L | Low | ✅ |
 | E3 | **SSRF** via the TMDB proxy (making the server call other URLs) | Movie id must be digits; base URL is fixed | L | M | Low | ✅ |
-| E4 | **CSRF** (another site making requests as the user) | API calls use a Bearer header, which browsers don't attach automatically. The one cookie (refresh) is SameSite=Strict, limited to `/api/auth`, and its endpoints also require `X-Requested-With: cinilist`, which a plain form or link from another site can't add | L | M | Low | ✅ |
+| E5 | **Become admin** (mass assignment `isAdmin` on register, edited token, guessing the route) | `is_admin` can only be set in the database; not read from the token or the body; non-admins get 404 | L | H | Low | ✅ Tested: `isAdmin: true` on register ignored; normal user, forged and missing tokens → 404 |
+| E6 | **Admin account taken over** → all users' emails, IPs, password resets | Strong password (SEC-007), login rate limit, short access tokens, every admin action logged | L | H | Medium | ⚠️ No 2FA on Cinilist itself; keep the admin password unique and use a password manager |
+| E4 | **CSRF** (another site making requests as the user) | Auth is a Bearer header, not a cookie, so browsers don't attach it automatically; CORS allows only the real site | L | M | Low | ✅ |
 
 ---
 

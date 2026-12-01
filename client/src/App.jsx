@@ -3,6 +3,8 @@ import LandingPage from './pages/LandingPage'
 import HomePage from './pages/HomePage'
 import ProtectedRoute from './components/ProtectedRoute'
 import ServerWaking from './components/ServerWaking'
+import AdminRoute from './components/AdminRoute'
+import AdminPage from './pages/AdminPage'
 
 function App() {
   return (
@@ -16,6 +18,14 @@ function App() {
           <ProtectedRoute>
             <HomePage />
           </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin"
+        element={
+          <AdminRoute>
+            <AdminPage />
+          </AdminRoute>
         }
       />
       <Route path="*" element={<Navigate to="/" replace />} />

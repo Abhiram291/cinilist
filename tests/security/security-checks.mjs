@@ -36,6 +36,8 @@ const env = Object.fromEntries(
 const serverRequire = createRequire(path.join(SERVER, 'package.json'))
 const pg = serverRequire('pg')
 const jwt = serverRequire('jsonwebtoken')
+const bcrypt = serverRequire('bcrypt')
+const startedAt = new Date()
 
 const post = (p, body, headers = {}) =>
   fetch(API + p, {
@@ -60,7 +62,8 @@ const PROXY_SECRET = 'test-secret-' + tag
 const proxyLogs = []
 const proxied = spawn(process.execPath, ['--env-file=.env', 'index.js'], {
   cwd: SERVER,
-  env: { ...process.env, PORT: String(PROXY_PORT), PROXY_SECRET },
+  // stored-events flood guard set very low on this instance so the cap can be tested
+  env: { ...process.env, PORT: String(PROXY_PORT), PROXY_SECRET, SECURITY_EVENTS_PER_MINUTE: '5' },
 })
 proxied.stdout.on('data', (d) => proxyLogs.push(String(d)))
 proxied.stderr.on('data', (d) => proxyLogs.push(String(d)))
@@ -202,6 +205,79 @@ try {
   await new Promise((r) => setTimeout(r, 200))
   check('Proxy mode: with the secret → answered normally', viaProxy.status === 401)
   check('Proxy mode: visitor IP taken from X-Forwarded-For', proxyLogs.join('').includes('"ip":"203.0.113.7"'))
+
+  // Admin page: stored events flood guard (proxy instance allows 5 stored events a minute)
+  for (let i = 0; i < 20; i++) await fetch(`${PAPI}/tmdb/search?q=x`)
+  await new Promise((r) => setTimeout(r, 300))
+  {
+    const db = new pg.Client({ connectionString: env.DATABASE_URL }); await db.connect()
+    const { rows } = await db.query("SELECT COUNT(*)::int AS n FROM security_events WHERE event = 'proxy_secret_invalid' AND created_at >= $1", [startedAt])
+    await db.end()
+    check('Events: flood guard caps what is stored (22 blocked calls → ≤ 5 rows)', rows[0].n >= 2 && rows[0].n <= 5, `${rows[0].n} stored`)
+  }
+
+  // Admin API (/api/admin/*)
+  const ADMIN_PATHS = ['/admin/overview', '/admin/users', '/admin/events', '/admin/health']
+  const asUser = (await (await post('/auth/login', { email: user.email, password: user.password })).json()).token
+  check('Admin: no token → 404 on every admin route', (await Promise.all(ADMIN_PATHS.map((p) => fetch(API + p)))).every((r) => r.status === 404))
+  check('Admin: forged token → 404', (await fetch(`${API}/admin/overview`, { headers: { Authorization: 'Bearer forged.token.here' } })).status === 404)
+  check('Admin: normal user → 404 on every admin route', (await Promise.all(ADMIN_PATHS.map((p) => get(p, asUser)))).every((r) => r.status === 404))
+  check('Admin: user responses say isAdmin false', (await (await get('/auth/me', asUser)).json()).user.isAdmin === false)
+  const expired = jwt.sign({ sub: c.user.id, typ: 'access', iat: Math.floor(Date.now() / 1000) - 3600, exp: Math.floor(Date.now() / 1000) - 60 }, env.JWT_SECRET)
+  check('Admin: expired token → 401 (so the page can renew it)', (await get('/admin/overview', expired)).status === 401)
+
+  // make the test user an admin, and a separate target user, straight in the database
+  const target = { username: `sec_t_${tag}`, email: `sec_t_${tag}@example.com`, password: 'Cl-target-8Kp3-mZq7' }
+  {
+    const db = new pg.Client({ connectionString: env.DATABASE_URL }); await db.connect()
+    await db.query('UPDATE users SET is_admin = true WHERE email = $1', [user.email])
+    await db.query('INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3)', [target.username, target.email, await bcrypt.hash(target.password, 4)])
+    await db.end()
+  }
+  const asAdmin = (await (await post('/auth/login', { email: user.email, password: user.password })).json()).token
+  check('Admin: old token still works after promotion (is_admin read from the DB each time)', (await get('/admin/overview', asUser)).status === 200)
+
+  const ov = await (await get('/admin/overview', asAdmin)).json()
+  check('Admin overview: counts + DB size', ov.users?.total >= 2 && typeof ov.database?.bytes === 'number' && ov.movies?.byStatus?.planning >= 0)
+  const usersRes = await get(`/admin/users?q=${encodeURIComponent(target.username)}`, asAdmin)
+  const usersText = await usersRes.text()
+  const targetRow = JSON.parse(usersText).users?.[0]
+  check('Admin users: search finds the user', usersRes.status === 200 && targetRow?.username === target.username)
+  check('Admin users: no password hashes or reviews', !/password|\$2b\$|review/i.test(usersText))
+  check('Admin users: "%" in search is literal, not a wildcard', (await (await get('/admin/users?q=%25', asAdmin)).json()).users.length === 0)
+  const health = await (await get('/admin/health', asAdmin)).json()
+  check('Admin health: API, database, TMDB', health.api?.ok && health.database?.ok && typeof health.tmdb?.ok === 'boolean')
+
+  // actions
+  const targetLogin = await post('/auth/login', { email: target.email, password: target.password })
+  const targetCookie = valueOf(cookieOf(targetLogin))
+  const postAs = (p, token, headers = APP) => post(p, {}, { ...headers, Authorization: `Bearer ${token}` })
+  check('Admin action without X-Requested-With → 403', (await postAs(`/admin/users/${targetRow.id}/sign-out`, asAdmin, {})).status === 403)
+  check('Admin action by a normal user → 404', (await postAs(`/admin/users/${targetRow.id}/sign-out`, (await (await post('/auth/login', { email: target.email, password: target.password })).json()).token)).status === 404)
+  check('Admin action on an unknown id → 404', (await postAs('/admin/users/00000000-0000-4000-8000-000000000000/sign-out', asAdmin)).status === 404)
+  check('Admin sign-out everywhere → 204', (await postAs(`/admin/users/${targetRow.id}/sign-out`, asAdmin)).status === 204)
+  check('…the user\'s refresh token is dead', (await refresh(targetCookie)).status === 401)
+
+  const keep = valueOf(cookieOf(await post('/auth/login', { email: target.email, password: target.password })))
+  const tp = await postAs(`/admin/users/${targetRow.id}/temp-password`, asAdmin)
+  const { password: temp } = await tp.json()
+  check('Admin temp password → 12+ characters, returned once', tp.status === 200 && typeof temp === 'string' && temp.length >= 12)
+  check('…old password no longer works', (await post('/auth/login', { email: target.email, password: target.password })).status === 401)
+  check('…temporary password works', (await post('/auth/login', { email: target.email, password: temp })).status === 200)
+  check('…existing sessions were ended', (await refresh(keep)).status === 401)
+
+  // stored events
+  await new Promise((r) => setTimeout(r, 300))
+  {
+    const db = new pg.Client({ connectionString: env.DATABASE_URL }); await db.connect()
+    const { rows } = await db.query('SELECT event, details::text AS d FROM security_events WHERE created_at >= $1', [startedAt])
+    await db.end()
+    const all = rows.map((r) => r.d).join(' ')
+    check('Events stored: admin_denied and admin_action present', rows.some((r) => r.event === 'admin_denied') && rows.some((r) => r.event === 'admin_action'))
+    check('Events stored: no passwords (incl. the temp one) or full emails', !all.includes(temp) && !all.includes(target.password) && !all.includes(user.email))
+    const ev = await (await get('/admin/events?since=1h&event=admin_action', asAdmin)).json()
+    check('Admin events API: filter by type', ev.events.length > 0 && ev.events.every((e) => e.event === 'admin_action') && Array.isArray(ev.counts))
+  }
   const auth = { Authorization: `Bearer ${c.token}` }
 
   // SEC-009: title/poster/year come from TMDB, not from the request
@@ -255,6 +331,7 @@ try {
     const db = new pg.Client({ connectionString: env.DATABASE_URL })
     await db.connect()
     await db.query("DELETE FROM users WHERE username LIKE 'sec\\_%'")
+    await db.query('DELETE FROM security_events WHERE created_at >= $1', [startedAt])
     await db.end()
   } catch (err) {
     console.log('(cleanup skipped: ' + err.message + ')')

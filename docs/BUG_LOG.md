@@ -437,7 +437,7 @@ The original casing is still stored and shown. No server change was needed: the 
 
 ## Security findings (SEC)
 
-Found through the threat model (`docs/THREAT_MODEL.md`, 30 Nov 2026) and confirmed by testing the **local** API. Fixed and verified on 30 Nov 2026. Regression checks: `node tests/security/security-checks.mjs` (19 checks at first, 52 since SEC-006).
+Found through the threat model (`docs/THREAT_MODEL.md`, 30 Nov 2026) and confirmed by testing the **local** API. Fixed and verified on 30 Nov 2026. Regression checks: `node tests/security/security-checks.mjs` (19 checks).
 
 | ID | Title | Severity | Threats | Status |
 |---|---|---|---|---|
