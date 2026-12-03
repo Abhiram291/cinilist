@@ -133,12 +133,16 @@ export function refreshSession() {
   return refreshing
 }
 
+// Sign-in endpoints answer 401 for a wrong password or a dead session: never
+// try to renew the session for those.
+const NO_RENEW = new Set(['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout', '/auth/forgot-password', '/auth/reset-password'])
+
 export async function api(path, options = {}) {
   try {
     return await request(path, options)
   } catch (err) {
     // Access token expired (they last 15 minutes): renew it once and retry.
-    if (err.status !== 401 || !accessToken || path.startsWith('/auth/')) throw err
+    if (err.status !== 401 || !accessToken || NO_RENEW.has(path)) throw err
     try {
       await refreshSession()
     } catch {

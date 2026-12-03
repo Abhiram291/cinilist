@@ -4,3 +4,6 @@ dist/
 test-results/
 playwright-report/
 .DS_Store
+
+# Emails written locally instead of sent (forgot password)
+.dev-mail/

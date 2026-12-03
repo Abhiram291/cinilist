@@ -54,3 +54,29 @@ export async function getLibrary(request, token) {
 export const row = (page, id) => page.locator(`#${id}`)
 export const card = (page, rowId, title) =>
   row(page, rowId).getByTestId('movie-card').filter({ has: page.getByRole('button', { name: `Open ${title}`, exact: true }) })
+
+// The local API doesn't send email: it appends each one to this file
+// (server/lib/mail.js). Tests read the reset link from there.
+const OUTBOX = new URL('../../server/.dev-mail/outbox.jsonl', import.meta.url)
+
+/** Waits for the newest reset email to `email` and returns its link's path + hash. */
+export async function resetLinkFor(email, { after = 0 } = {}) {
+  const { readFile } = await import('node:fs/promises')
+  for (let i = 0; i < 40; i++) {
+    const text = await readFile(OUTBOX, 'utf8').catch(() => '')
+    const mail = text
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      .filter((m) => m.to === email && Date.parse(m.time) >= after)
+      .at(-1)
+    const link = mail?.text.match(/https?:\/\/\S+\/reset-password#token=[\w-]+/)?.[0]
+    if (link) return new URL(link).pathname + new URL(link).hash
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  throw new Error(`no reset email for ${email}`)
+}
+
+/** A fresh, never-breached password. */
+export const freshPassword = () => `Nw-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`

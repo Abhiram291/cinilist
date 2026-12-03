@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { api } from '../api'
 import TmdbCredit from '../components/TmdbCredit'
 import './LandingPage.css'
 
@@ -45,7 +46,7 @@ function validate(tab, form) {
     if (form.confirmPassword !== form.password) {
       errors.confirmPassword = 'Passwords do not match'
     }
-  } else if (!form.password) {
+  } else if (tab === 'signin' && !form.password) {
     errors.password = 'Enter your password'
   }
   return errors
@@ -65,6 +66,7 @@ export default function LandingPage() {
   const [fieldErrors, setFieldErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [forgotSent, setForgotSent] = useState('') // confirmation after "Send reset link"
 
   // Already signed in (e.g. saved token) → skip the landing page.
   if (user) return <Navigate to="/home" replace />
@@ -73,6 +75,7 @@ export default function LandingPage() {
     setActiveTab(tab)
     setFieldErrors({})
     setFormError('')
+    setForgotSent('')
   }
 
   const handleChange = (e) => {
@@ -91,6 +94,12 @@ export default function LandingPage() {
 
     setSubmitting(true)
     try {
+      if (activeTab === 'forgot') {
+        const { message } = await api('/auth/forgot-password', { method: 'POST', body: { email: form.email.trim() } })
+        setForgotSent(message)
+        setSubmitting(false)
+        return
+      }
       if (activeTab === 'signin') {
         await login(form.email.trim(), form.password)
       } else {
@@ -200,16 +209,19 @@ export default function LandingPage() {
 
           <div className="auth-card__header">
             <h2 className="auth-card__title">
-              {activeTab === 'signin' ? 'Welcome back.' : 'Start tracking.'}
+              {activeTab === 'signin' ? 'Welcome back.' : activeTab === 'forgot' ? 'Forgot your password?' : 'Start tracking.'}
             </h2>
             <p className="auth-card__hint">
               {activeTab === 'signin'
                 ? 'Sign in to your Cinilist account'
-                : 'Create your free Cinilist account'}
+                : activeTab === 'forgot'
+                  ? 'Enter your account’s email and we’ll send you a link to choose a new password.'
+                  : 'Create your free Cinilist account'}
             </p>
           </div>
 
           {/* Tab switcher */}
+          {activeTab !== 'forgot' && (
           <div className="auth-tabs" role="tablist">
             <button
               role="tab"
@@ -228,6 +240,7 @@ export default function LandingPage() {
               Register
             </button>
           </div>
+          )}
 
           {/* Form */}
           <form className="auth-form" onSubmit={handleSubmit} noValidate>
@@ -235,6 +248,12 @@ export default function LandingPage() {
             {formError && (
               <div className="auth-alert" role="alert">
                 {formError}
+              </div>
+            )}
+
+            {forgotSent && (
+              <div className="auth-success" role="status">
+                {forgotSent} Check your spam folder too.
               </div>
             )}
 
@@ -272,8 +291,16 @@ export default function LandingPage() {
               {fieldError('email')}
             </div>
 
+            {activeTab !== 'forgot' && (
             <div className="field">
-              <label htmlFor="password">Password</label>
+              <div className="field__label-row">
+                <label htmlFor="password">Password</label>
+                {activeTab === 'signin' && (
+                  <button type="button" className="field__link" onClick={() => switchTab('forgot')}>
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <input
                 id="password"
                 type="password"
@@ -287,6 +314,7 @@ export default function LandingPage() {
               />
               {fieldError('password')}
             </div>
+            )}
 
             {activeTab === 'register' && (
               <div className="field">
@@ -309,12 +337,20 @@ export default function LandingPage() {
             <button type="submit" className="auth-submit" disabled={submitting}>
               {submitting
                 ? waking ? 'Waking up the server…' : 'Please wait…'
-                : activeTab === 'signin' ? 'Sign In →' : 'Create Account →'}
+                : activeTab === 'signin' ? 'Sign In →' : activeTab === 'forgot' ? 'Send reset link →' : 'Create Account →'}
             </button>
 
           </form>
 
           {/* Switch CTA */}
+          {activeTab === 'forgot' ? (
+            <p className="auth-switch">
+              Remembered it?{' '}
+              <button type="button" className="auth-switch__btn" onClick={() => switchTab('signin')}>
+                Back to sign in
+              </button>
+            </p>
+          ) : (
           <p className="auth-switch">
             {activeTab === 'signin'
               ? "Don't have an account? "
@@ -327,6 +363,7 @@ export default function LandingPage() {
               {activeTab === 'signin' ? 'Register' : 'Sign In'}
             </button>
           </p>
+          )}
 
           <TmdbCredit />
 

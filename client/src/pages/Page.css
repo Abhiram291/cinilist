@@ -1,0 +1,209 @@
+/* Smaller pages: account, stats, reset password. Same tokens as the rest. */
+.page {
+  min-height: 100%;
+  padding: 20px 24px 80px;
+}
+
+.page__top,
+.page__body {
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.page__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.page__brand {
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: 3px;
+  color: var(--clr-amber);
+  white-space: nowrap;
+}
+
+.page__back {
+  padding: 7px 14px;
+  border: 1px solid var(--clr-slate);
+  border-radius: 999px;
+  color: var(--clr-cream);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.page__back:hover { border-color: var(--clr-amber); color: var(--clr-amber); }
+
+.page__title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(36px, 6vw, 48px);
+  letter-spacing: 1px;
+  line-height: 1;
+  color: var(--clr-cream);
+}
+
+.page__intro {
+  margin: 10px 0 0;
+  max-width: 60ch;
+  color: var(--clr-steel);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* ── Cards ── */
+.card {
+  margin-top: 24px;
+  padding: 22px 24px;
+  background: rgba(61, 43, 54, 0.55);
+  border: 1px solid rgba(103, 117, 133, 0.3);
+  border-radius: var(--radius-lg);
+}
+
+.card--danger { border-color: rgba(232, 150, 140, 0.45); }
+
+.card__title {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--clr-cream);
+}
+
+.card__text {
+  margin: 0 0 16px;
+  max-width: 62ch;
+  color: var(--clr-steel);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 20px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.facts dt { color: var(--clr-slate); }
+.facts dd { margin: 0; color: var(--clr-cream); overflow-wrap: anywhere; }
+
+/* ── Forms ── */
+.form {
+  display: grid;
+  gap: 16px;
+  max-width: 420px;
+}
+
+.form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.form__field label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--clr-steel);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+}
+
+.form__field input {
+  padding: 12px 14px;
+  background: rgba(35, 24, 32, 0.9);
+  border: 1px solid rgba(103, 117, 133, 0.5);
+  border-radius: var(--radius-sm);
+  color: var(--clr-cream);
+  font-size: 16px;
+  outline: none;
+}
+
+.form__field input:focus {
+  border-color: var(--clr-amber);
+  box-shadow: 0 0 0 3px rgba(223, 168, 106, 0.12);
+}
+
+.form__field input[aria-invalid='true'] { border-color: rgba(232, 150, 140, 0.7); }
+.form__error { font-size: 12px; color: var(--clr-error); }
+
+.form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.btn {
+  padding: 11px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--clr-slate);
+  background: transparent;
+  color: var(--clr-cream);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.btn:hover:not(:disabled) { border-color: var(--clr-amber); color: var(--clr-amber); }
+.btn:disabled { opacity: 0.55; cursor: default; }
+
+.btn--primary {
+  background: var(--clr-amber);
+  border-color: var(--clr-amber);
+  color: #231820;
+}
+
+.btn--primary:hover:not(:disabled) { background: #E8B87A; color: #231820; }
+
+.btn--danger {
+  border-color: rgba(232, 150, 140, 0.7);
+  color: var(--clr-error);
+}
+
+.btn--danger:hover:not(:disabled) { border-color: var(--clr-error); color: var(--clr-error); background: rgba(232, 150, 140, 0.08); }
+
+.btn--danger-solid {
+  background: #B3473C;
+  border-color: #B3473C;
+  color: #fff;
+}
+
+.btn--danger-solid:hover:not(:disabled) { background: #C4554A; color: #fff; border-color: #C4554A; }
+
+.note {
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.note--ok { background: rgba(159, 199, 162, 0.1); border: 1px solid rgba(159, 199, 162, 0.45); color: #9FC7A2; }
+.note--bad { background: rgba(232, 150, 140, 0.1); border: 1px solid rgba(232, 150, 140, 0.4); color: var(--clr-error); }
+
+.confirm {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 14px 16px;
+  border: 1px dashed rgba(232, 150, 140, 0.5);
+  border-radius: var(--radius-md);
+  max-width: 460px;
+}
+
+.confirm p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--clr-cream); }
+
+.page__link {
+  color: var(--clr-amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .page { padding: 16px 16px 64px; }
+  .card { padding: 18px 16px; }
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }
+  .facts dd { margin-bottom: 8px; }
+}

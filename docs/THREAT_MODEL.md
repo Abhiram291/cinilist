@@ -1,6 +1,6 @@
 # Cinilist — Threat Model
 
-**Version:** 1.5 · **Date:** 1 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.6)
+**Version:** 1.6 · **Date:** 3 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.6) plus the v1.7 features built and tested locally
 
 | Version | Change |
 |---|---|
@@ -10,6 +10,7 @@
 | 1.3 | SEC-006: access + refresh tokens, `/api` proxied through Vercel with a secret header. S4 and A4 updated |
 | 1.4 | Brought up to date with the code: entry points (§5) now list the refresh/logout endpoints and the current password and movie rules; E4 (CSRF) describes the refresh cookie and its guards |
 | 1.5 | **Admin page** added: new entry point `/api/admin/*`, new threats E5–E6, I9, D6 |
+| 1.6 | **Forgot password, My account, Stats, Where to watch** (PRD v1.7): new entry points `/api/auth/forgot-password`, `/api/auth/reset-password`, `/api/account/*`, `/api/movies/stats`; new third party **Brevo** (sends the emails). New threats S6–S7, I10–I12, D7. Checks added to `tests/security/security-checks.mjs` (SEC-010, SEC-011) |
 **Method:** data-flow diagram + STRIDE, with each threat rated by likelihood × impact. Several threats were **confirmed by testing the local API** (marked ✔ *confirmed*); nothing was attacked on the live site.
 
 **How to use this document:** it answers *"what could go wrong, and how bad would it be?"* The **Open risks** list (§7) is the work queue, and the **Test plan** (§8) is what to try next. Findings that turn out real get a `SEC-` entry in `BUG_LOG.md`.
@@ -92,8 +93,12 @@
 | `GET /api/auth/me` | JWT | token | `jwt.verify` with the server secret (HS256); only 15-minute access tokens (`typ: access`) accepted |
 | `POST /api/auth/refresh` | refresh cookie | cookie, headers | `X-Requested-With: cinilist` required; cookie HttpOnly, SameSite=Strict, path `/api/auth`; stored as a SHA-256 hash; rotated on every use, reuse revokes the sign-in |
 | `POST /api/auth/logout`, `/logout-all` | refresh cookie / JWT | cookie, token, headers | `X-Requested-With: cinilist` required; revokes refresh tokens on the server |
+| `POST /api/auth/forgot-password` | none | email | Same answer for every email; email sent after the answer; 1 email per account per minute; **10 per IP per hour** |
+| `POST /api/auth/reset-password` | none | token, password | Token must be 43 base64url characters; looked up by SHA-256 hash; 30 min, single use (claimed atomically); password rules as register; **20 per IP per 15 min**; signs out every device |
+| `GET /api/account/export`, `POST /api/account/password`, `DELETE /api/account` | JWT | current password, new password | Current password required; **5 wrong per account per 15 min**; POST/DELETE need `X-Requested-With`; export never selects the hash |
+| `GET /api/movies/stats` | JWT | — | Always `WHERE user_id = <token's user>` |
 | `GET /api/tmdb/search?q=` | JWT | q (≤ 100 chars), page (1–500) | Auth required, server-side key, adult filter, **100 calls per IP per minute** |
-| `GET /api/tmdb/movie/:id` | JWT | id | Must be 1–10 digits (blocks path tricks / SSRF) |
+| `GET /api/tmdb/movie/:id` | JWT | id, region | id must be 1–10 digits (blocks path tricks / SSRF); region must be 2 letters; provider logo and poster paths checked before they're returned |
 | `GET /api/movies` | JWT | status filter | Whitelisted statuses; always `WHERE user_id = <token's user>` |
 | `POST /api/movies` | JWT | tmdbId, status, rating, review | Type/format checks; title, poster and year fetched from TMDB (any sent in the body are ignored); parameterised SQL; unique per user+movie; 5,000 movies per user |
 | `PATCH/DELETE /api/movies/:id` | JWT | id, status, rating, review | UUID check; `WHERE id = $1 AND user_id = $2` → 404 for others' movies |
@@ -103,6 +108,7 @@
 | The website (Vercel) | none | URL | React escapes all text; no `dangerouslySetInnerHTML` |
 | GitHub repo (public) | read: anyone | — | Secrets git-ignored; first commit scanned clean |
 | Hosting dashboards | account login | — | Depends on account security (2FA) |
+| Brevo (email sending) | API key | — | Key only in Render's environment; sender address verified in Brevo |
 
 ---
 
@@ -118,6 +124,8 @@
 | S2 | **Credential stuffing** (passwords leaked from other sites) | Rate limit per email; bcrypt | M | H | **Medium** | ✅ **SEC-007:** minimum 10 characters; breached passwords refused (HIBP) |
 | S3 | **Forged JWT** (e.g. `alg: none`, guessed secret) | HS256 with a 64-char random secret; `alg: none` rejected ✔ *confirmed* | L | H | Low | ✅ |
 | S4 | **Stolen JWT** reused (via XSS, shared computer, malware) | 15-min access token in memory; HttpOnly, SameSite=Strict refresh cookie; rotation with reuse detection; server-side logout | L | M | Low | ✅ **SEC-006.** Residual: a stolen access token works until it expires (≤ 15 min); malware on the device can still use the cookie |
+| S6 | **Reset link stolen or guessed** → set a new password, take over the account | Token = 32 random bytes; only its SHA-256 hash stored; **30 minutes**, **single use**; sits in the link's `#fragment` so it isn't sent to servers or written to logs; reset signs out every device; 20 tries per IP per 15 min | L | H | Low | ✅ Tested locally (SEC-010): reuse, expiry, unknown and malformed tokens → 400; old sessions dead. Residual: whoever controls the mailbox controls the account (normal for email reset) |
+| S7 | **Stolen access token used to lock the owner out** (change password, delete account) | Both need the **current password**; 5 wrong per account per 15 min → 429; `X-Requested-With` header required; token lasts ≤ 15 min | L | H | Low | ✅ Tested locally (SEC-011) |
 | S5 | **Hosting account takeover** (GitHub/Vercel/Render/Neon) | Unknown | L | H | Low | ✅ **2FA on GitHub and Vercel** (30 Nov); Render and Neon sign in through GitHub |
 
 ### T — Tampering (changing data you shouldn't)
@@ -142,6 +150,9 @@
 | ID | Threat | Controls today | L | I | Risk | Status |
 |---|---|---|---|---|---|---|
 | I1 | **Find out which emails have accounts** via Register | Neutral message; 10 sign-up attempts per IP per hour (SEC-001, SEC-002) | L | M | Low | ⚠️ Message fixed; a *successful* sign-up still shows the email was free (needs email verification to close fully) |
+| I10 | **Find out which emails have accounts via "Forgot password"** | Same `200` answer for every email; the email is sent **after** the answer, so timing doesn't differ; 10 per IP per hour | L | M | Low | ✅ Tested locally (SEC-010) |
+| I11 | **"Download my data" leaks too much** (password hash, other users' movies) | Export reads only the signed-in user's rows; hash never selected | L | H | Low | ✅ Tested: no hash, no other user's review |
+| I12 | **Email provider (Brevo) holds users' email addresses** | Only the address, username and reset link are sent, and only when a reset is asked for; API key only in Render's settings | L | L | Low | 🔍 Check Brevo's data and retention settings once the account exists |
 | I2 | **Same, via login timing** | Dummy bcrypt check for unknown emails (SEC-001) | L | M | Low | ✅ Was ~0.27 s vs ~0.001 s; now **279 ms vs 286 ms** |
 | I3 | Reading another user's list | Every query filtered by `user_id` | L | H | Low | ✅ |
 | I4 | **Database dump** (hashes + emails) via leaked `DATABASE_URL` | Secret only in Render; rotated 27 & 30 Nov | L | H | Medium | ⚠️ App uses the Neon **owner** role (full rights); no IP allow-list (free plan) |
@@ -160,6 +171,7 @@
 | D3 | **Storage exhaustion** (Neon free 0.5 GB): unlimited movies per user × unlimited users | Review ≤ 2,000 chars; JSON ≤ 100 kB | L | M | Low–Medium | ✅ **SEC-008:** 5,000 movies per user |
 | D4 | **TMDB quota abuse** through our proxy, getting the key throttled or banned | Requires an account; 100 requests per IP per minute (SEC-002) | L | M | Low | ✅ |
 | D5 | **Data loss** (accidental delete, bad migration) | Neon's built-in restore window | L | H | Medium | 🔍 Check Neon's restore period; no exported backups |
+| D7 | **Email bombing** (flooding someone's inbox with reset emails) or burning the free Brevo quota (300/day) | At most **1 email per account per minute**; 10 forgot requests per IP per hour | L | L | Low | ⚠️ Many IPs could still send up to 60 per hour to one address; watch `password_reset_requested` events on the admin page |
 | D6 | **Security events fill the database** during an attack | At most 300 stored per minute; 30-day retention | L | M | Low | ✅ Flood guard tested |
 
 ### E — Elevation of privilege (getting more power than allowed)

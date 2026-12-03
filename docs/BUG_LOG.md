@@ -23,6 +23,8 @@ Each entry has reproduction steps, the root cause, the fix, and how the fix was 
 | [BUG-012](#bug-012) | "Mark watched" bar permanently covers posters on touch screens | Low | Frontend / touch | Fixed |
 | [BUG-013](#bug-013) | iPhone Safari zooms in when a text field is tapped | Low | Frontend / iOS | Fixed |
 | [BUG-014](#bug-014) | Sign-in fails with "Request failed (502)" after the site has been idle | High | Hosting / proxy | Fixed |
+| [BUG-015](#bug-015) | Adding a movie right after deleting your account answers 500 | Low | Backend / API | Fixed (before release) |
+| [BUG-016](#bug-016) | Reset and change-password forms hide the server's error message | Medium | Frontend / forms | Fixed (before release) |
 
 Severity guide: **High** = a core feature fails or the app can't be deployed; **Medium** = blocks development or testing but users are unaffected; **Low** = confusing but has an easy workaround.
 
@@ -432,6 +434,50 @@ The original casing is still stored and shown. No server change was needed: the 
 **Verification:** production-like copy (built site + proxy) with the local API stopped, sign-in started, API restarted 8 s later: notice shown, button says waking, Render knocked, signed in once the API woke, notice gone. Chromium and WebKit (iPhone 15): **11/11**. Playwright 27/27.
 
 **Lesson:** a proxy changes more than addresses: it changed how the sleeping host behaves. Test after a long idle, not only when everything is warm.
+
+---
+
+<a id="bug-015"></a>
+## BUG-015 — Adding a movie right after deleting your account answers 500
+
+| | |
+|---|---|
+| **Severity** | Low — nobody's data is exposed; the error is just the wrong kind |
+| **Area** | `server/routes/movies.js` (`POST /api/movies`) |
+| **Found by** | Playwright, while writing the "delete my account" test (3 Dec 2026, v1.7 work, local only) |
+
+**Steps to reproduce:** register, keep the access token, delete the account (`DELETE /api/account`), then `POST /api/movies` with the old token.
+
+**Expected:** `401` (the account is gone). **Actual:** `500 "Something went wrong"`.
+
+**Root cause:** access tokens are checked by signature only, so one stays valid for up to 15 minutes after its account is deleted. Reading movies just returns an empty list, but inserting one breaks the `user_movies.user_id → users.id` foreign key, and that database error fell through to the generic 500 handler. The same happened for accounts the admin page could remove.
+
+**Fix:** a foreign-key error on that constraint now answers `401 "User no longer exists"`, the same message `/api/auth/me` gives.
+
+**Verification:** Playwright `account.spec.js` (delete test) and security check *"Delete: old access token can no longer add movies (401)"*.
+
+---
+
+<a id="bug-016"></a>
+## BUG-016 — Reset and change-password forms hide the server's error message
+
+| | |
+|---|---|
+| **Severity** | Medium — a used or expired reset link looked like nothing happened |
+| **Area** | `client/src/pages/ResetPasswordPage.jsx`, `client/src/pages/AccountPage.jsx` |
+| **Found by** | Playwright `password-reset.spec.js` (3 Dec 2026, v1.7 work, local only) |
+
+**Steps to reproduce:** use a reset link once, open it again and submit a new password.
+
+**Expected:** *"This reset link is invalid or has expired…"* with a link to ask for a new one. **Actual:** the button stops spinning and nothing is shown.
+
+**Root cause:** the forms showed the general message only when the error had **no** `fields`. But `ApiError` in `client/src/api.js` always sets `fields` (an empty `{}` when the server sent none), and an empty object still counts as "has fields".
+
+**Fix:** check whether `fields` actually contains anything (`Object.keys(fields).length`, or the specific field names) before choosing between a field error and the general message.
+
+**Verification:** `password-reset.spec.js` passes (single-use link shows the message).
+
+**Lesson:** `{}` is truthy in JavaScript. When a value has a default, test what's inside it, not whether it exists.
 
 ---
 

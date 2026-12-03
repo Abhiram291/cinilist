@@ -5,6 +5,7 @@ import authRoutes from './routes/auth.js'
 import movieRoutes from './routes/movies.js'
 import tmdbRoutes from './routes/tmdb.js'
 import adminRoutes from './routes/admin.js'
+import accountRoutes from './routes/account.js'
 import { pool } from './db/index.js'
 import { securityLog } from './lib/security.js'
 import { proxyGate } from './lib/proxy.js'
@@ -49,6 +50,7 @@ app.use('/api/auth', authRoutes)
 app.use('/api/movies', movieRoutes)
 app.use('/api/tmdb', tmdbRoutes)
 app.use('/api/admin', adminRoutes)
+app.use('/api/account', accountRoutes)
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `No route for ${req.method} ${req.originalUrl}` })

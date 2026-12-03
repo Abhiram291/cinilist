@@ -515,3 +515,33 @@
   /* 16px stops iPhone Safari from zooming in when a field is tapped */
   .field input { font-size: 16px; }
 }
+
+/* ── Forgot password ── */
+.field__label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.field__link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--clr-amber);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.field__link:hover { color: #E8B87A; }
+
+.auth-success {
+  padding: 11px 14px;
+  background: rgba(159, 199, 162, 0.1);
+  border: 1px solid rgba(159, 199, 162, 0.45);
+  border-radius: var(--radius-sm);
+  color: #9FC7A2;
+  font-size: 13px;
+  line-height: 1.5;
+}

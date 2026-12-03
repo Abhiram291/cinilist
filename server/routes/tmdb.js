@@ -45,14 +45,46 @@ router.get('/search', async (req, res, next) => {
   }
 })
 
-// GET /api/tmdb/movie/:tmdbId
+// TMDB image paths look like "/abc123.jpg"; anything else is dropped.
+const imagePath = (p) => (typeof p === 'string' && /^\/[\w.-]+$/.test(p) ? p : null)
+
+// "Where to watch" for one country, from TMDB's watch providers (data by
+// JustWatch, which must be credited). link = TMDB's page with the offers.
+function watchFor(m, region) {
+  const r = m['watch/providers']?.results?.[region]
+  const list = (items) =>
+    (items ?? [])
+      .slice(0, 8)
+      .map((p) => ({ name: String(p.provider_name ?? '').slice(0, 60), logoPath: imagePath(p.logo_path) }))
+      .filter((p) => p.name)
+  const link = typeof r?.link === 'string' && r.link.startsWith('https://www.themoviedb.org/') ? r.link : null
+  return { region, link, stream: list(r?.flatrate), rent: list(r?.rent), buy: list(r?.buy) }
+}
+
+// GET /api/tmdb/movie/:tmdbId[?region=IN]
+// Details, plus where to watch it in `region` (2-letter country, default IN)
+// and up to 12 similar movies (TMDB's recommendations). One TMDB call.
 router.get('/movie/:tmdbId', async (req, res, next) => {
   try {
     if (!/^\d{1,10}$/.test(req.params.tmdbId)) {
       return res.status(400).json({ error: 'tmdbId must be a number' })
     }
-    const m = await tmdb(`/movie/${req.params.tmdbId}`)
+    const region = String(req.query.region ?? 'IN').toUpperCase()
+    if (!/^[A-Z]{2}$/.test(region)) {
+      return res.status(400).json({ error: 'region must be a 2-letter country code' })
+    }
+    const m = await tmdb(`/movie/${req.params.tmdbId}`, { append_to_response: 'watch/providers,recommendations' })
     if (m.adult) return res.status(404).json({ error: 'Movie not found' })
+
+    const similar = (m.recommendations?.results ?? [])
+      .filter((r) => !r.adult && r.title && r.release_date)
+      .slice(0, 12)
+      .map((r) => ({
+        tmdbId: r.id,
+        title: r.title,
+        releaseYear: yearOf(r.release_date),
+        posterPath: imagePath(r.poster_path),
+      }))
 
     res.json({
       movie: {
@@ -68,6 +100,8 @@ router.get('/movie/:tmdbId', async (req, res, next) => {
         backdropPath: m.backdrop_path,
         voteAverage: m.vote_average,
       },
+      watch: watchFor(m, region),
+      similar,
     })
   } catch (err) {
     next(err)

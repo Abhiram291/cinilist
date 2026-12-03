@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.6 (as built and live at https://cinilist.vercel.app)
+**Version:** 1.7 (built and tested locally; v1.6 is live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -18,6 +18,7 @@
 | 1.4 | Security hardening part 2 (30 Nov 2026): stronger passwords, per-user movie cap, titles from TMDB (SEC-007 to SEC-009). Rows 28–30. |
 | 1.5 | Access + refresh tokens and the `/api` proxy through Vercel (SEC-006). Rows 31–35. |
 | 1.6 | **Admin page** (`/admin`, admin only): overview, users, security events, health; two safe user actions. Rows 36–39, §6.4. |
+| 1.7 | **Forgot password, My account, Stats, Where to watch + More like this, library search and sort** (3 Dec 2026). Rows 40–46, §6.5. |
 
 ### Changes from v1.0
 
@@ -71,6 +72,13 @@
 | 37 | 3.3 Admin actions | — | **Sign out everywhere** and **Temporary password** (random 12-character password shown once; user signed out everywhere). Both confirm first and are logged as `admin_action`. No deleting users | Help a locked-out friend without editing Neon by hand |
 | 38 | 4 / 7 Security events | Console only | Every `[security]` event is also saved in `security_events` for **30 days**; at most 300 saved per minute (flood guard) | Render's logs are short-lived; the admin page needs to filter them |
 | 39 | 6.4 Admin API | — | `/api/admin/*` answers **404** to anyone who isn't an admin (as if it didn't exist; logged `admin_denied`), `401` only for an expired token; 120 requests per IP per minute | Don't advertise the admin area; still let the admin's page renew its token |
+| 40 | 3.1 / 6.1 Forgot password | — | **"Forgot password?"** on the sign-in form → `POST /api/auth/forgot-password { email }` always answers the same `200` message (no hint whether the email has an account). If it does, an email with a link `/reset-password#token=…` is sent (Brevo; locally written to `server/.dev-mail/outbox.jsonl`). The token is 32 random bytes, stored only as a SHA-256 hash, works **once** for **30 minutes**; at most one email per account per minute; 10 requests per IP per hour. `POST /api/auth/reset-password { token, password }` applies the usual password rules and **signs out every device** | Users locked out had to ask the admin for a temporary password |
+| 41 | 3.5 My account | — | **`/account`** (link in the home header): your details; **Change password** (current + new; other devices signed out); **Sign out everywhere**; **Download my data** (JSON: account + library, never the password); **Delete my account** (needs the password; deletes the library too). 5 wrong passwords per account per 15 min → `429` | Self-service instead of asking the admin; users own their data |
+| 42 | 3.6 Stats | — | **`/stats`**: movies watched (all time / this year), hours watched, average rating, library size; watched per month (last 12), favourite genres, library by status, ratings spread. Runtime and genres are saved with each movie; older rows are filled in from TMDB a few at a time | Shows users their own viewing habits |
+| 43 | 3.4 Movie modal | Details only | Adds **Where to watch** (stream / rent / buy logos for the visitor's country, default India; link to TMDB's page; "Streaming data by JustWatch" credit) and **More like this** (up to 12 TMDB recommendations; clicking one opens it) | Answers "where can I watch it?" and helps find the next movie |
+| 44 | 3.2 Home | — | **Search your movies** box (title contains, any case) and **Sort** (default, recently added, highest rated, title A–Z, release year) apply to every row; "N of M match" and a "Clear search" button | Big libraries were hard to scan |
+| 45 | 5 Schema | — | `password_resets` table (`user_id`, `token_hash`, `expires_at`, `used_at`); `user_movies.runtime_minutes` and `user_movies.genres` | Rows 40 and 42 |
+| 46 | 6.3 Movies | — | Adding a movie with an access token whose account was deleted answers `401 "User no longer exists"` instead of `500` | Found while testing account deletion |
 
 ---
 
@@ -215,12 +223,17 @@ cinilist/
 │       │   ├── MovieCard.jsx      # 2:3 poster card + rating badge + Mark watched
 │       │   ├── TmdbCredit.jsx     # TMDB attribution line (landing + home)
 │       │   ├── ServerWaking.jsx   # "Waking up the server…" notice (BUG-014)
-│       │   └── MovieModal.jsx/.css # Status, 1-10 rating, review editor, remove
+│       │   ├── PageShell.jsx      # Header + title for the smaller pages
+│       │   └── MovieModal.jsx/.css # Status, rating, review, where to watch, more like this
 │       ├── styles/
 │       │   └── globals.css        # Palette variables & base typography
 │       └── pages/
-│           ├── LandingPage.jsx/.css
-│           ├── HomePage.jsx/.css
+│           ├── LandingPage.jsx/.css # Sign in, register, forgot password
+│           ├── HomePage.jsx/.css  # Rows + library search and sort
+│           ├── ResetPasswordPage.jsx # /reset-password (link from the email)
+│           ├── AccountPage.jsx    # /account: change password, sign out everywhere, download, delete
+│           ├── StatsPage.jsx/.css # /stats
+│           ├── Page.css           # Shared look for account, stats, reset
 │           └── AdminPage.jsx/.css # Overview, Users, Security, Health tabs
 ├── server/                        # Node.js + Express backend (http://localhost:5001)
 │   ├── package.json               # dev, start, db:init
@@ -234,15 +247,17 @@ cinilist/
 │   │   ├── sessions.js            # Access + refresh tokens: issue, rotate, revoke
 │   │   ├── proxy.js               # Requires Vercel's secret header when PROXY_SECRET is set
 │   │   ├── security.js            # [security] log lines (+ saved to security_events), rate limiters, CSRF header check
-│   │   ├── passwords.js           # Have I Been Pwned breach check
+│   │   ├── passwords.js           # Password rules + Have I Been Pwned breach check
+│   │   ├── mail.js                # Emails: Brevo in production, a local outbox file in development
 │   │   └── tmdb.js                # Shared TMDB client (with retries)
 │   ├── middleware/
 │   │   ├── auth.js                # Access-token verification
 │   │   └── admin.js               # requireAdmin: is_admin from the DB, 404 for everyone else
 │   └── routes/
-│       ├── auth.js                # Register, login, /me, refresh, logout, logout-all
-│       ├── tmdb.js                # TMDB proxy (search + details)
-│       ├── movies.js              # CRUD for user movie entries
+│       ├── auth.js                # Register, login, /me, refresh, logout, logout-all, forgot/reset password
+│       ├── tmdb.js                # TMDB proxy (search + details, where to watch, similar)
+│       ├── movies.js              # CRUD for user movie entries + /stats
+│       ├── account.js             # Export, change password, delete account
 │       └── admin.js               # Admin API: overview, users, events, health, 2 actions
 ├── tests/                         # Automated QA suite
 │   ├── playwright.config.js       # Starts API + client if not running
@@ -252,9 +267,14 @@ cinilist/
 │   │   ├── search-and-list.spec.js
 │   │   ├── review-and-status.spec.js
 │   │   ├── persistence.spec.js
-│   │   └── admin.spec.js
+│   │   ├── admin.spec.js
+│   │   ├── password-reset.spec.js
+│   │   ├── account.spec.js
+│   │   ├── stats.spec.js
+│   │   ├── library-tools.spec.js
+│   │   └── movie-extras.spec.js
 │   ├── security/
-│   │   └── security-checks.mjs    # 76 security regression checks (local only)
+│   │   └── security-checks.mjs    # 111 security regression checks (local only)
 │   └── postman/
 │       ├── Cinilist.postman_collection.json
 │       └── Cinilist-local.postman_environment.json
@@ -306,6 +326,8 @@ CREATE TABLE IF NOT EXISTS user_movies (
 CREATE INDEX IF NOT EXISTS user_movies_user_status_idx ON user_movies (user_id, status);
 ```
 
+Added in v1.7 (see `server/db/schema.sql` for the full file): `user_movies.runtime_minutes SMALLINT` and `user_movies.genres TEXT[]` (for Stats; `NULL` = not fetched yet), and the `password_resets` table (`user_id` → `users` with `ON DELETE CASCADE`, `token_hash CHAR(64) UNIQUE`, `expires_at`, `created_at`, `used_at`).
+
 Passwords are hashed with **bcrypt (cost 12)** before storage. Review length (2,000 characters) is enforced by the API.
 
 ### Key Database Constraints to Verify in QA
@@ -337,6 +359,8 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 | `POST` | `/api/auth/refresh` | Refresh cookie + `X-Requested-With: cinilist` | `200 OK { token, user }` + new cookie | `401` No/expired/revoked cookie (`retry: true` if another tab refreshed a moment ago), `403` Missing header |
 | `POST` | `/api/auth/logout` | Refresh cookie + `X-Requested-With: cinilist` | `204` (cookie cleared, refresh token revoked) | `403` Missing header |
 | `POST` | `/api/auth/logout-all` | `Bearer <token>` + `X-Requested-With: cinilist` | `204` (every device signed out) | `401`, `403` |
+| `POST` | `/api/auth/forgot-password` | `{ email }` | `200 { message }`, the same for every email | `400` Invalid email, `429` More than 10 per IP per hour |
+| `POST` | `/api/auth/reset-password` | `{ token, password }` | `200 { message }` (every device signed out) | `400` Invalid/used/expired link or password rule (`fields.password`), `429` More than 20 per IP per 15 min |
 
 `user` = `{ id, username, email, createdAt }`. The password hash is never returned.
 
@@ -345,7 +369,7 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 | Method | Endpoint | Query / Params | Success Response | Error Codes |
 |---|---|---|---|---|
 | `GET` | `/api/tmdb/search` | `?q=inception&page=1` | `200 OK { results: [{ tmdbId, title, releaseYear, posterPath, overview, voteAverage }], page, totalPages }` (movies only) | `400` Empty or too-long query, `401`, `502` TMDB unreachable after 5 retries |
-| `GET` | `/api/tmdb/movie/:tmdbId` | Path param `tmdbId` | `200 OK { movie: { tmdbId, title, tagline, overview, releaseDate, releaseYear, runtime, genres, posterPath, backdropPath, voteAverage } }` | `400` Invalid id, `401`, `404` Movie not found, `502` |
+| `GET` | `/api/tmdb/movie/:tmdbId` | Path param `tmdbId`, optional `?region=IN` (2 letters, default `IN`) | `200 OK { movie: { tmdbId, title, tagline, overview, releaseDate, releaseYear, runtime, genres, posterPath, backdropPath, voteAverage }, watch: { region, link, stream, rent, buy }, similar: [{ tmdbId, title, releaseYear, posterPath }] }` (`stream`/`rent`/`buy` = `[{ name, logoPath }]`, `similar` ≤ 12) | `400` Invalid id or region, `401`, `404` Movie not found, `502` |
 
 ### 6.3 User Movie Library Endpoints
 
@@ -355,6 +379,7 @@ Base URL: `http://localhost:5001/api`. All `/api/movies/*` and `/api/tmdb/*` rou
 | `POST` | `/api/movies` | `{ tmdbId, status?, rating?, review? }` (status defaults to `planning`; title, poster and year are fetched from TMDB) | `201 Created { movie }` | `400` Invalid fields or unknown TMDB id, `401`, `403` Library full (5,000), `409` Movie already in user's list |
 | `PATCH` | `/api/movies/:id` | `{ status?, rating?, review? }` | `200 OK { movie }` | `400` Validation error, `401`, `404` Not found **or not owned by this user** |
 | `DELETE` | `/api/movies/:id` | Path param `id` (UUID) | `204 No Content` | `401`, `404` Not found **or not owned by this user** |
+| `GET` | `/api/movies/stats` | — | `200 OK { total, byStatus, completed: { count, thisYear, hours }, ratings: { rated, average, counts[10] }, perMonth[12], topGenres[≤8], stillLoading }` (own movies only) | `401` |
 
 `movie` = `{ id, tmdbId, title, posterPath, releaseYear, status, rating, review, completedAt, createdAt, updatedAt }`.
 
@@ -373,6 +398,16 @@ All need `Authorization: Bearer <token>` of an account with `is_admin = true`. A
 
 `user` objects from `/api/auth/*` now include `isAdmin`.
 
+### 6.5 My Account Endpoints
+
+All need `Authorization: Bearer <token>`. A wrong password is `400` with `fields.currentPassword` (not `401`, so the website doesn't sign you out); 5 wrong ones per account per 15 min → `429`.
+
+| Method | Endpoint | Body / Params | Success Response | Error Codes |
+|---|---|---|---|---|
+| `GET` | `/api/account/export` | — | `200 { exportedAt, account, movies }` as a file (`Content-Disposition: attachment`). No password hash | `401` |
+| `POST` | `/api/account/password` | `{ currentPassword, newPassword }` + `X-Requested-With: cinilist` | `200 { token }`: other devices signed out, this one gets a new sign-in | `400` (`currentPassword` / `newPassword`), `401`, `403`, `429` |
+| `DELETE` | `/api/account` | `{ password }` + `X-Requested-With: cinilist` | `204`: account, library, sign-ins and reset links deleted; cookie cleared | `400`, `401`, `403`, `429` |
+
 Other: unknown `/api/*` routes return `404` JSON; malformed JSON bodies return `400`.
 
 ---
@@ -380,7 +415,7 @@ Other: unknown `/api/*` routes return `404` JSON; malformed JSON bodies return `
 ## 7. QA & Testing Strategy (Synfolix Apprenticeship Plan)
 
 ### 7.1 API Testing (Postman) — `tests/postman/`
-A collection (`Cinilist API`, 49 requests, 87 assertions) with an environment (`Cinilist – local`: `base_url = http://localhost:5001/api`, `auth_token`, `auth_token_b`, `movie_id`, optional `tmdb_api_key`). Run the whole collection in order; each run creates fresh users. It validates:
+A collection (`Cinilist API`, 70 requests, 126 assertions) with an environment (`Cinilist – local`: `base_url = http://localhost:5001/api`, `auth_token`, `auth_token_b`, `movie_id`, optional `tmdb_api_key`). Run the whole collection in order; each run creates fresh users. It validates:
 1. **Auth Flow:** Register → Login → capture `token`; password hash never returned. Verify hashing in PostgreSQL manually: `SELECT password_hash FROM users` (values start with `$2b$12$`).
 2. **Auth Negative Cases:** Duplicate email/username (`409`), invalid email / short password / short username (`400`), wrong password and unknown email (`401`, same message), `/me` without or with a garbage token (`401`).
 3. **TMDB Search:** `/api/tmdb/search?q=Interstellar` → only movies (no `media_type: "tv"`), every result has core metadata, and the TMDB API key never appears in response headers or body. Empty query (`400`), special characters, no token (`401`), details found/not found.
@@ -400,12 +435,13 @@ Run in the Postman app (**Run collection**) or from a terminal:
 2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
 3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
 4. **`e2e/admin.spec.js`** (4 tests): a normal user has no Admin link, `/admin` sends them home and the API answers 404; the admin sees all four tabs and finds a user; **Sign out everywhere** logs the other user's browser out; a **temporary password** replaces the old one.
-5. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
+5. **v1.7 specs** (11 tests): `password-reset.spec.js` (forgot → link from the local outbox → new password → sign in; the link works once), `account.spec.js` (change password, sign out everywhere across two browsers, download my data, delete account), `stats.spec.js`, `library-tools.spec.js` (search and every sort), `movie-extras.spec.js` (where to watch, opening a similar movie).
+6. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
 
 Run with `cd tests && npx playwright test` (starts the API and client if needed).
 
 ### 7.3 Security regression checks — `tests/security/`
-`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 76 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, access/refresh tokens (cookie flags, rotation, reuse, logout, CSRF header), the production proxy secret, titles from TMDB, the 5,000-movie cap, the admin API (hidden from non-admins, no password hashes, actions work and are logged, flood guard on stored events), and the `[security]` log lines (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
+`node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 111 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, access/refresh tokens (cookie flags, rotation, reuse, logout, CSRF header), the production proxy secret, titles from TMDB, the 5,000-movie cap, the admin API (hidden from non-admins, no password hashes, actions work and are logged, flood guard on stored events), forgot/reset password (same answer for every email, one email a minute, hashed single-use 30-minute links, sessions ended, rate limit), my account (current password needed, 403 without the header, 429 after 5 wrong, export has no hash or other users' data, delete cascades and kills the old token), and the `[security]` log lines (including that reset links are never logged) (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.
 
 All Playwright tests run in desktop Chromium. Phone and touch layouts (§2.4) are checked by hand: Chrome device emulation (375 × 812), then a real phone on the same Wi-Fi as the dev machine before pushing.
 

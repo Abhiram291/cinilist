@@ -10,6 +10,23 @@ import MovieModal from '../components/MovieModal'
 import TmdbCredit from '../components/TmdbCredit'
 import './HomePage.css'
 
+const SORTS = [
+  { value: 'default', label: 'Default order' },
+  { value: 'added', label: 'Recently added' },
+  { value: 'rating', label: 'Highest rated' },
+  { value: 'title', label: 'Title A–Z' },
+  { value: 'year', label: 'Release year (newest)' },
+]
+
+const byTitle = (a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' })
+// Unrated / unknown values go last; ties fall back to title so the order is stable.
+const SORTERS = {
+  added: newestFirst('createdAt'),
+  rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || byTitle(a, b),
+  title: byTitle,
+  year: (a, b) => (b.releaseYear ?? -1) - (a.releaseYear ?? -1) || byTitle(a, b),
+}
+
 const EXTRA_FILTERS = [
   { value: 'watching', label: 'Watching' },
   { value: 'dropped', label: 'Dropped' },
@@ -27,6 +44,8 @@ export default function HomePage() {
   const [expanded, setExpanded] = useState({ watched: false, list: false, extra: false })
   const [extraFilter, setExtraFilter] = useState('watching')
   const [modalMovie, setModalMovie] = useState(null)
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState('default')
 
   const watchedRef = useRef(null)
   const listRef = useRef(null)
@@ -39,20 +58,23 @@ export default function HomePage() {
   }, [])
 
   // ── Derived lists ──
+  // The search box and sort apply to every row below. Counts stay the full totals.
   const library = useMemo(() => new Map(movies.map((m) => [m.tmdbId, m])), [movies])
-  const completed = useMemo(
-    () => movies.filter((m) => m.status === 'completed').sort(newestFirst('completedAt')),
-    [movies]
+  const needle = query.trim().toLocaleLowerCase()
+  const filtering = needle !== ''
+  const shown = useMemo(
+    () => (needle ? movies.filter((m) => m.title.toLocaleLowerCase().includes(needle)) : movies),
+    [movies, needle]
   )
-  const planning = useMemo(
-    () => movies.filter((m) => m.status === 'planning').sort(newestFirst('createdAt')),
-    [movies]
-  )
-  const extra = useMemo(
-    () => movies.filter((m) => m.status === extraFilter).sort(newestFirst('updatedAt')),
-    [movies, extraFilter]
-  )
+  const arrange = (status, defaultKey) =>
+    shown.filter((m) => m.status === status).sort(SORTERS[sort] ?? newestFirst(defaultKey))
+  const completed = arrange('completed', 'completedAt')
+  const planning = arrange('planning', 'createdAt')
+  const extra = arrange(extraFilter, 'updatedAt')
   const countOf = (status) => movies.filter((m) => m.status === status).length
+  const noMatch = (where) => (
+    <EmptyState text={`No movies in ${where} match “${query.trim()}”.`} actionLabel="Clear search" onAction={() => setQuery('')} />
+  )
 
   // ── Library mutations (server is the source of truth; state mirrors its response) ──
   const upsert = (movie) => setMovies((prev) => [movie, ...prev.filter((m) => m.id !== movie.id)])
@@ -126,6 +148,12 @@ export default function HomePage() {
         </span>
         <div className="home__user">
           <span data-testid="current-username">{user.username}</span>
+          <Link to="/stats" className="home__logout">
+            Stats
+          </Link>
+          <Link to="/account" className="home__logout">
+            Account
+          </Link>
           {user.isAdmin && (
             <Link to="/admin" className="home__logout">
               Admin
@@ -139,7 +167,7 @@ export default function HomePage() {
 
       <Navbar
         active={activeNav}
-        counts={{ planning: planning.length, completed: completed.length }}
+        counts={{ planning: countOf('planning'), completed: countOf('completed') }}
         onSelect={handleNav}
       />
 
@@ -164,6 +192,35 @@ export default function HomePage() {
           <p className="home__loading">Loading your library…</p>
         ) : (
           <>
+            {movies.length > 0 && (
+              <div className="home__toolbar" role="search" aria-label="Your library">
+                <label className="home__tool home__tool--search">
+                  <span className="visually-hidden">Search your movies</span>
+                  <input
+                    type="search"
+                    placeholder="Search your movies…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    maxLength={100}
+                    data-testid="library-search"
+                  />
+                </label>
+                <label className="home__tool">
+                  <span className="home__tool-label">Sort</span>
+                  <select value={sort} onChange={(e) => setSort(e.target.value)} data-testid="library-sort">
+                    {SORTS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {filtering && (
+                  <span className="home__tool-result" role="status">
+                    {shown.length} of {movies.length} match
+                  </span>
+                )}
+              </div>
+            )}
+
             <MovieRow
               id="recently-watched"
               sectionRef={watchedRef}
@@ -173,13 +230,13 @@ export default function HomePage() {
               expanded={expanded.watched}
               onToggleExpand={() => toggle('watched')}
               onOpen={setModalMovie}
-              empty={
+              empty={filtering ? noMatch('Recently watched') : (
                 <EmptyState
                   text="No completed movies yet — search a movie to log your first watch."
                   actionLabel="Search movies"
                   onAction={openSearch}
                 />
-              }
+              )}
             />
 
             <MovieRow
@@ -192,13 +249,13 @@ export default function HomePage() {
               onToggleExpand={() => toggle('list')}
               onOpen={setModalMovie}
               onMarkWatched={markWatched}
-              empty={
+              empty={filtering ? noMatch('My list') : (
                 <EmptyState
                   text="Nothing planned yet — search a movie and add it to your list."
                   actionLabel="Search movies"
                   onAction={openSearch}
                 />
-              }
+              )}
             />
 
             <section className="home__extra" aria-label="Other statuses">
@@ -225,7 +282,9 @@ export default function HomePage() {
 
               {extra.length === 0 ? (
                 <p className="home__extra-empty">
-                  No movies marked {extraFilter === 'watching' ? 'Watching' : 'Dropped'}.
+                  {filtering ? 'No ' : 'No movies marked '}
+                  {extraFilter === 'watching' ? 'Watching' : 'Dropped'}
+                  {filtering ? ` movies match “${query.trim()}”.` : '.'}
                 </p>
               ) : (
                 <CardStrip movies={extra} expanded={expanded.extra} onOpen={setModalMovie} />
@@ -245,6 +304,7 @@ export default function HomePage() {
           onUpdate={updateMovie}
           onDelete={deleteMovie}
           onClose={() => setModalMovie(null)}
+          onOpenMovie={setModalMovie}
         />
       )}
     </div>

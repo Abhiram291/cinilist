@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { backdropUrl, posterUrl, STATUSES } from '../lib/movies'
+import { backdropUrl, posterUrl, regionName, STATUSES, watchRegion } from '../lib/movies'
 import './MovieModal.css'
 
 const MAX_REVIEW = 2000
@@ -8,8 +8,9 @@ const RATINGS = Array.from({ length: 10 }, (_, i) => i + 1)
 
 /* Detail + review modal. `movie` is whatever card was clicked (library entry or
    search result); `entry` is the user's library row for it, if any. */
-export default function MovieModal({ movie, entry, onAdd, onUpdate, onDelete, onClose }) {
+export default function MovieModal({ movie, entry, onAdd, onUpdate, onDelete, onClose, onOpenMovie }) {
   const [details, setDetails] = useState(null)
+  const [extras, setExtras] = useState({ watch: null, similar: [] })
   const [detailsError, setDetailsError] = useState('')
   const [detailsAttempt, setDetailsAttempt] = useState(0) // bump to refetch
 
@@ -25,8 +26,11 @@ export default function MovieModal({ movie, entry, onAdd, onUpdate, onDelete, on
   useEffect(() => {
     const controller = new AbortController()
     setDetailsError('')
-    api(`/tmdb/movie/${movie.tmdbId}`, { signal: controller.signal })
-      .then((d) => setDetails(d.movie))
+    api(`/tmdb/movie/${movie.tmdbId}?region=${watchRegion()}`, { signal: controller.signal })
+      .then((d) => {
+        setDetails(d.movie)
+        setExtras({ watch: d.watch ?? null, similar: d.similar ?? [] })
+      })
       .catch((err) => err.name !== 'AbortError' && setDetailsError(err.message))
     return () => controller.abort()
   }, [movie.tmdbId, detailsAttempt])
@@ -122,6 +126,8 @@ export default function MovieModal({ movie, entry, onAdd, onUpdate, onDelete, on
               </button>
             </p>
           )}
+
+          <WhereToWatch watch={extras.watch} />
 
           <div className="modal__section">
             <h3 className="modal__label">Status</h3>
@@ -221,9 +227,84 @@ export default function MovieModal({ movie, entry, onAdd, onUpdate, onDelete, on
               </div>
             )}
           </footer>
+
+          {extras.similar.length > 0 && onOpenMovie && (
+            <SimilarMovies movies={extras.similar} onOpen={onOpenMovie} />
+          )}
         </div>
       </div>
     </div>
+  )
+}
+
+const LOGO = (path) => `https://image.tmdb.org/t/p/w92${path}`
+
+function ProviderList({ label, items }) {
+  if (!items.length) return null
+  return (
+    <div className="watch__group">
+      <span className="watch__kind">{label}</span>
+      <ul className="watch__list">
+        {items.map((p) => (
+          <li key={p.name} className="watch__provider" title={p.name}>
+            {p.logoPath ? <img src={LOGO(p.logoPath)} alt={p.name} loading="lazy" /> : <span>{p.name}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// Streaming / rent / buy offers in the user's country. Data from JustWatch via TMDB.
+function WhereToWatch({ watch }) {
+  if (!watch) return null
+  const any = watch.stream.length + watch.rent.length + watch.buy.length > 0
+  return (
+    <section className="modal__section watch" aria-labelledby="watch-title" data-testid="where-to-watch">
+      <h3 id="watch-title" className="modal__label">Where to watch in {regionName(watch.region)}</h3>
+      {any ? (
+        <>
+          <ProviderList label="Stream" items={watch.stream} />
+          <ProviderList label="Rent" items={watch.rent} />
+          <ProviderList label="Buy" items={watch.buy} />
+        </>
+      ) : (
+        <p className="watch__none">Not available to stream, rent or buy here right now.</p>
+      )}
+      <p className="watch__credit">
+        {watch.link && (
+          <>
+            <a href={watch.link} target="_blank" rel="noopener noreferrer">See all options on TMDB</a>
+            {' · '}
+          </>
+        )}
+        Streaming data by JustWatch
+      </p>
+    </section>
+  )
+}
+
+function SimilarMovies({ movies, onOpen }) {
+  return (
+    <section className="modal__section" aria-labelledby="similar-title" data-testid="similar-movies">
+      <h3 id="similar-title" className="modal__label">More like this</h3>
+      <ul className="similar">
+        {movies.map((m) => {
+          const poster = posterUrl(m.posterPath, 'w185')
+          return (
+            <li key={m.tmdbId}>
+              <button type="button" className="similar__item" onClick={() => onOpen(m)}>
+                <span className="similar__poster">
+                  {poster ? <img src={poster} alt="" loading="lazy" /> : <span>{m.title}</span>}
+                </span>
+                <span className="similar__title">{m.title}</span>
+                {m.releaseYear && <span className="similar__year">{m.releaseYear}</span>}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

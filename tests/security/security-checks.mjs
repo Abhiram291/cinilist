@@ -8,7 +8,9 @@
 //   node tests/security/security-checks.mjs
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -17,6 +19,8 @@ const SERVER = path.join(ROOT, 'server')
 const PORT = 5003
 const API = `http://localhost:${PORT}/api`
 const tag = Date.now().toString(36)
+// this script's API writes its emails here instead of server/.dev-mail
+const OUTBOX = path.join(os.tmpdir(), `cinilist-sec-outbox-${tag}.jsonl`)
 
 let passed = 0
 let failed = 0
@@ -51,7 +55,7 @@ const logs = []
 const server = spawn(process.execPath, ['--env-file=.env', 'index.js'], {
   cwd: SERVER,
   // reuse grace shortened from 30 s to 1 s so the reuse check doesn't wait long
-  env: { ...process.env, PORT: String(PORT), RATE_LIMIT_LOCALHOST: '1', REFRESH_REUSE_GRACE_SECONDS: '1' },
+  env: { ...process.env, PORT: String(PORT), RATE_LIMIT_LOCALHOST: '1', REFRESH_REUSE_GRACE_SECONDS: '1', MAIL_OUTBOX: OUTBOX },
 })
 server.stdout.on('data', (d) => logs.push(String(d)))
 server.stderr.on('data', (d) => logs.push(String(d)))
@@ -301,6 +305,100 @@ try {
   const fullBody = await full.json()
   check('Cap: 5,001st movie → 403', full.status === 403 && /library is full/.test(fullBody.error), fullBody.error)
 
+  // ── SEC-010: forgot / reset password ──
+  const sha = (v) => createHash('sha256').update(v).digest('hex')
+  const withDb = async (fn) => {
+    const db = new pg.Client({ connectionString: env.DATABASE_URL }); await db.connect()
+    try { return await fn(db) } finally { await db.end() }
+  }
+  // users for these checks go straight into the database (the register limit is used up above)
+  const mkUser = async (suffix, password = 'Cl-test-7Hq2-wZp9') => {
+    const u = { username: `sec_${suffix}_${tag}`, email: `sec_${suffix}_${tag}@example.com`, password }
+    await withDb((db) => db.query('INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3)', [u.username, u.email, bcrypt.hashSync(password, 4)]))
+    const res = await post('/auth/login', { email: u.email, password })
+    return { ...u, token: (await res.json()).token, rt: valueOf(cookieOf(res)) }
+  }
+  const mails = () => (existsSync(OUTBOX) ? readFileSync(OUTBOX, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+  const linkTo = (email) => mails().filter((m) => m.to === email).map((m) => m.text.match(/#token=([\w-]+)/)?.[1]).filter(Boolean)
+  const settle = () => new Promise((r) => setTimeout(r, 400)) // email is sent after the answer
+
+  const ru = await mkUser('r')
+  const forgotKnown = await post('/auth/forgot-password', { email: ru.email })
+  const forgotUnknown = await post('/auth/forgot-password', { email: `nobody_${tag}@example.com` })
+  const knownBody = await forgotKnown.text()
+  check('Forgot: same answer for real and unknown email', forgotKnown.status === 200 && forgotUnknown.status === 200 && knownBody === (await forgotUnknown.text()))
+  await settle()
+  check('Forgot: real email gets one link, unknown gets none', linkTo(ru.email).length === 1 && linkTo(`nobody_${tag}@example.com`).length === 0)
+  await post('/auth/forgot-password', { email: ru.email.toUpperCase() })
+  await settle()
+  check('Forgot: second request within 60 s sends no second email', linkTo(ru.email).length === 1)
+  const resetToken = linkTo(ru.email)[0]
+  const storedReset = await withDb(async (db) => (await db.query('SELECT token_hash FROM password_resets WHERE token_hash = $1', [sha(resetToken)])).rows)
+  check('Reset token stored only as a SHA-256 hash', storedReset.length === 1 && storedReset[0].token_hash !== resetToken)
+
+  check('Reset: malformed token → 400', (await post('/auth/reset-password', { token: 'abc', password: 'Nw-a-long-pass-123' })).status === 400)
+  check('Reset: unknown token → 400', (await post('/auth/reset-password', { token: randomBytes(32).toString('base64url'), password: 'Nw-a-long-pass-123' })).status === 400)
+  const weak = await post('/auth/reset-password', { token: resetToken, password: 'password123' })
+  check('Reset: breached password → 400, link not used up', weak.status === 400 && /data breach/.test((await weak.json()).fields?.password))
+  const newPw = `Nw-${tag}-Rq8v`
+  check('Reset: valid link → 200', (await post('/auth/reset-password', { token: resetToken, password: newPw })).status === 200)
+  check('Reset: same link again → 400 (single use)', (await post('/auth/reset-password', { token: resetToken, password: `${newPw}x` })).status === 400)
+  check('Reset: signs out every session', (await refresh(ru.rt)).status === 401)
+  check('Reset: old password refused, new one works', (await post('/auth/login', { email: ru.email, password: ru.password })).status === 401 && (await post('/auth/login', { email: ru.email, password: newPw })).status === 200)
+
+  const eu = await mkUser('e')
+  await post('/auth/forgot-password', { email: eu.email })
+  await settle()
+  const expiredToken = linkTo(eu.email)[0]
+  await withDb((db) => db.query("UPDATE password_resets SET expires_at = now() - interval '1 minute' WHERE token_hash = $1", [sha(expiredToken)]))
+  check('Reset: expired link → 400', (await post('/auth/reset-password', { token: expiredToken, password: newPw })).status === 400)
+
+  const forgotCodes = []
+  for (let i = 0; i < 8; i++) forgotCodes.push((await post('/auth/forgot-password', { email: `flood_${i}_${tag}@example.com` })).status)
+  check('Forgot limit: 11th request from one IP → 429', forgotCodes.slice(0, 5).every((c) => c === 200) && forgotCodes.at(-1) === 429, forgotCodes.join(' '))
+
+  // ── SEC-011: my account (change password, export, delete) ──
+  const au = await mkUser('a')
+  const other = await mkUser('o')
+  const send = (method, p, token, body, headers = APP) =>
+    fetch(API + p, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers }, body: body && JSON.stringify(body) })
+  await send('POST', '/movies', other.token, { tmdbId: 438631, status: 'completed', rating: 9, review: 'other user review' })
+
+  check('Account: change password without X-Requested-With → 403', (await send('POST', '/account/password', au.token, { currentPassword: au.password, newPassword: newPw }, {})).status === 403)
+  check('Account: delete without X-Requested-With → 403', (await send('DELETE', '/account', au.token, { password: au.password }, {})).status === 403)
+  const wrong = await send('POST', '/account/password', au.token, { currentPassword: 'wrong-password', newPassword: newPw })
+  check('Account: wrong current password → 400 (not 401)', wrong.status === 400 && Boolean((await wrong.json()).fields?.currentPassword))
+  check('Account: breached new password → 400', (await send('POST', '/account/password', au.token, { currentPassword: au.password, newPassword: 'password123' })).status === 400)
+
+  const second = await post('/auth/login', { email: au.email, password: au.password })
+  const secondRt = valueOf(cookieOf(second))
+  const changed = await send('POST', '/account/password', au.token, { currentPassword: au.password, newPassword: newPw })
+  const changedBody = await changed.json()
+  check('Account: change password → 200 with a new access token', changed.status === 200 && typeof changedBody.token === 'string')
+  check('Account: change password signs out other sessions', (await refresh(secondRt)).status === 401)
+  check('Account: the new access token works', (await get('/movies', changedBody.token)).status === 200)
+
+  const exp = await get('/account/export', changedBody.token)
+  const expText = await exp.text()
+  check('Export: downloads as an attachment', exp.status === 200 && /attachment; filename="cinilist-/.test(exp.headers.get('content-disposition') ?? ''))
+  check('Export: no password hash, only own data', !/password|\$2[aby]\$/i.test(expText) && !expText.includes('other user review') && JSON.parse(expText).movies.length === 0)
+  const stats = await (await get('/movies/stats', changedBody.token)).json()
+  check('Stats: only counts own movies', stats.total === 0)
+
+  for (let i = 0; i < 4; i++) await send('DELETE', '/account', changedBody.token, { password: 'wrong-password' })
+  check('Account: 6th wrong password in 15 min → 429', (await send('DELETE', '/account', changedBody.token, { password: 'wrong-password' })).status === 429)
+
+  const du = await mkUser('d')
+  await send('POST', '/movies', du.token, { tmdbId: 438631, status: 'planning' })
+  const del = await send('DELETE', '/account', du.token, { password: du.password }, { ...APP, Cookie: `cinilist_refresh=${du.rt}` })
+  check('Delete: 204 and the refresh cookie is cleared', del.status === 204 && /cinilist_refresh=;/.test(del.headers.getSetCookie().join(';')))
+  const leftovers = await withDb(async (db) => (await db.query(
+    `SELECT (SELECT count(*) FROM users WHERE email = $1)::int AS users,
+            (SELECT count(*) FROM user_movies m JOIN users u ON u.id = m.user_id WHERE u.email = $1)::int AS movies`, [du.email])).rows[0])
+  check('Delete: user row gone (movies and sessions cascade)', leftovers.users === 0)
+  check('Delete: old access token can no longer add movies (401)', (await send('POST', '/movies', du.token, { tmdbId: 27205, status: 'planning' })).status === 401)
+  check('Delete: other users untouched', (await get('/movies', other.token)).status === 200)
+
   // SEC-002: TMDB limit — 100 per IP per minute (unauthenticated calls: no TMDB quota used)
   const tmdb = []
   for (let i = 0; i < 101; i++) tmdb.push((await fetch(`${API}/tmdb/movie/1`)).status)
@@ -315,17 +413,19 @@ try {
   const out = logs.join('')
   const lines = out.split('\n').filter((l) => l.startsWith('[security] '))
   const events = new Set(lines.map((l) => JSON.parse(l.slice(11)).event))
-  for (const e of ['login_failed', 'register_email_taken', 'rate_limited', 'token_invalid', 'refresh_token_reuse', 'csrf_header_missing']) {
+  for (const e of ['login_failed', 'register_email_taken', 'rate_limited', 'token_invalid', 'refresh_token_reuse', 'csrf_header_missing', 'password_reset_requested', 'password_reset_invalid', 'password_reset_done', 'account_password_wrong', 'password_changed', 'account_deleted']) {
     check(`Log: "${e}" event recorded`, events.has(e))
   }
   check('Log: emails are masked', !out.includes(user.email) && out.includes('se***@example.com'))
-  check('Log: no passwords in logs', !out.includes('wrong-password') && !out.includes(user.password))
+  check('Log: no passwords in logs', !out.includes('wrong-password') && !out.includes(user.password) && !out.includes(newPw))
+  check('Log: reset links are not logged', !lines.some((l) => /token=|reset-password#/.test(l)))
 } catch (err) {
   failed++
   console.log('FAIL  ' + err.message)
 } finally {
   server.kill()
   proxied.kill()
+  rmSync(OUTBOX, { force: true })
   // clean up the users this script created
   try {
     const db = new pg.Client({ connectionString: env.DATABASE_URL })

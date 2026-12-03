@@ -49,8 +49,33 @@ export function AuthProvider({ children }) {
     setUser(null)
   }
 
+  // Forget the session on this device only (after the server already ended it).
+  const signOutHere = () => {
+    setAccessToken(null)
+    setUser(null)
+  }
+
+  // My account page. Changing the password signs every other device out; this
+  // one gets a fresh sign-in from the server.
+  const changePassword = async (currentPassword, newPassword) => {
+    const { token } = await api('/account/password', { method: 'POST', body: { currentPassword, newPassword } })
+    setAccessToken(token)
+  }
+
+  const logoutEverywhere = async () => {
+    await api('/auth/logout-all', { method: 'POST' })
+    signOutHere()
+  }
+
+  const deleteAccount = async (password) => {
+    await api('/account', { method: 'DELETE', body: { password } })
+    signOutHere()
+  }
+
   return (
-    <AuthContext.Provider value={{ user, loading, waking, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, loading, waking, login, register, logout, changePassword, logoutEverywhere, deleteAccount }}
+    >
       {children}
     </AuthContext.Provider>
   )

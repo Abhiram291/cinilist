@@ -293,3 +293,110 @@
   .modal__review { font-size: 16px; }
   .modal__hero { height: 160px; }
 }
+
+/* ── Where to watch ── */
+.watch__group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.watch__kind {
+  width: 48px;
+  font-size: 12px;
+  color: var(--clr-slate);
+}
+
+.watch__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.watch__provider img,
+.watch__provider > span {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  object-fit: cover;
+}
+
+.watch__provider > span {
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  background: rgba(103, 117, 133, 0.25);
+  font-size: 8px;
+  text-align: center;
+  overflow: hidden;
+}
+
+.watch__none { margin: 0; font-size: 14px; color: var(--clr-steel); }
+
+.watch__credit { margin: 0; font-size: 12px; color: var(--clr-slate); }
+
+.watch__credit a {
+  color: var(--clr-amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ── More like this ── */
+.similar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 104px;
+  gap: 12px;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+
+.similar li { scroll-snap-align: start; }
+
+.similar__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--clr-cream);
+  text-align: left;
+  cursor: pointer;
+}
+
+.similar__poster {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: rgba(103, 117, 133, 0.2);
+  font-size: 11px;
+  text-align: center;
+  border: 1px solid transparent;
+}
+
+.similar__poster img { width: 100%; height: 100%; object-fit: cover; }
+.similar__item:hover .similar__poster,
+.similar__item:focus-visible .similar__poster { border-color: var(--clr-amber); }
+
+.similar__title {
+  font-size: 12px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.similar__year { font-size: 11px; color: var(--clr-slate); }

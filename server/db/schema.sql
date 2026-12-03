@@ -68,3 +68,21 @@ CREATE TABLE IF NOT EXISTS security_events (
 
 CREATE INDEX IF NOT EXISTS security_events_created_idx ON security_events (created_at DESC);
 CREATE INDEX IF NOT EXISTS security_events_event_idx ON security_events (event, created_at DESC);
+
+-- Forgot password: one-time reset links. Only a SHA-256 hash of each link's
+-- token is stored; a link works once, for 30 minutes.
+CREATE TABLE IF NOT EXISTS password_resets (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  CHAR(64) NOT NULL UNIQUE,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    used_at     TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS password_resets_user_idx ON password_resets (user_id);
+
+-- Stats page: runtime and genres from TMDB. Filled when a movie is added;
+-- older rows are filled in by GET /api/movies/stats. NULL = not fetched yet.
+ALTER TABLE user_movies ADD COLUMN IF NOT EXISTS runtime_minutes SMALLINT;
+ALTER TABLE user_movies ADD COLUMN IF NOT EXISTS genres TEXT[];

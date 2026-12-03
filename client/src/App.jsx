@@ -5,6 +5,9 @@ import ProtectedRoute from './components/ProtectedRoute'
 import ServerWaking from './components/ServerWaking'
 import AdminRoute from './components/AdminRoute'
 import AdminPage from './pages/AdminPage'
+import AccountPage from './pages/AccountPage'
+import StatsPage from './pages/StatsPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
 
 function App() {
   return (
@@ -17,6 +20,23 @@ function App() {
         element={
           <ProtectedRoute>
             <HomePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route
+        path="/account"
+        element={
+          <ProtectedRoute>
+            <AccountPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/stats"
+        element={
+          <ProtectedRoute>
+            <StatsPage />
           </ProtectedRoute>
         }
       />

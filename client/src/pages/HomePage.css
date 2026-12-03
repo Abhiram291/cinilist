@@ -116,10 +116,61 @@ a.home__logout { text-decoration: none; }
 
 .home__extra-empty { font-size: 14px; color: var(--clr-slate); }
 
+/* ── Library search + sort ── */
+.home__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: -20px;
+}
+
+.home__tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--clr-steel);
+}
+
+.home__tool--search { flex: 1 1 260px; max-width: 420px; }
+
+.home__tool input,
+.home__tool select {
+  width: 100%;
+  padding: 10px 14px;
+  background: rgba(35, 24, 32, 0.9);
+  border: 1px solid rgba(103, 117, 133, 0.5);
+  border-radius: 999px;
+  color: var(--clr-cream);
+  font-size: 15px;
+  outline: none;
+}
+
+.home__tool select { width: auto; padding-right: 10px; cursor: pointer; }
+
+.home__tool input:focus,
+.home__tool select:focus {
+  border-color: var(--clr-amber);
+  box-shadow: 0 0 0 3px rgba(223, 168, 106, 0.12);
+}
+
+.home__tool-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+.home__tool-result { font-size: 13px; color: var(--clr-slate); }
+
 /* ── Phones ── */
 @media (max-width: 560px) {
   .home { padding: 16px 16px 64px; }
-  .home__top { gap: 12px; }
+  .home__top { gap: 12px; flex-wrap: wrap; }
+  .home__user { flex-wrap: wrap; justify-content: flex-end; }
+  .home__toolbar { margin-bottom: -12px; }
+  .home__tool--search { flex-basis: 100%; max-width: none; }
   .home__brand { white-space: nowrap; font-size: 22px; letter-spacing: 2px; }
   .home__user { min-width: 0; gap: 10px; font-size: 13px; }
   .home__user > span {
