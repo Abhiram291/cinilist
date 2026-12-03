@@ -1,32 +1,104 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../api'
 import TmdbCredit from '../components/TmdbCredit'
 import InstallApp from '../components/InstallApp'
+import { posterUrl } from '../lib/movies'
 import './LandingPage.css'
 
-/* ── Mock posters — will be replaced with real TMDB data later ── */
-const MOCK_POSTERS = [
-  {
-    title: 'OPPENHEIMER',
-    year: '2023',
-    genre: 'Drama · History',
-    bg: 'linear-gradient(160deg, #2E1E2A 0%, #4A2838 100%)',
-  },
-  {
-    title: 'DUNE: PART TWO',
-    year: '2024',
-    genre: 'Sci-Fi · Epic',
-    bg: 'linear-gradient(160deg, #1A2535 0%, #2E3F52 100%)',
-  },
-  {
-    title: 'POOR THINGS',
-    year: '2023',
-    genre: 'Fantasy · Dark Comedy',
-    bg: 'linear-gradient(160deg, #2D2518 0%, #463A28 100%)',
-  },
+/* ── Poster cards on the sign-in page ──
+   Random films from TMDB (GET /api/public/posters), with their real posters.
+   These built-in cards show first, and stay if the server is asleep or TMDB
+   doesn't answer. Three cards show
+   at a time; every POSTER_INTERVAL the stack moves one film along. */
+const POSTERS = [
+  { title: 'OPPENHEIMER', year: '2023', genre: 'Drama · History', bg: 'linear-gradient(160deg, #2E1E2A 0%, #4A2838 100%)' },
+  { title: 'DUNE: PART TWO', year: '2024', genre: 'Sci-Fi · Epic', bg: 'linear-gradient(160deg, #1A2535 0%, #2E3F52 100%)' },
+  { title: 'POOR THINGS', year: '2023', genre: 'Fantasy · Dark Comedy', bg: 'linear-gradient(160deg, #2D2518 0%, #463A28 100%)' },
+  { title: 'PARASITE', year: '2019', genre: 'Thriller · Drama', bg: 'linear-gradient(160deg, #1C2420 0%, #2F3D33 100%)' },
+  { title: 'INTERSTELLAR', year: '2014', genre: 'Sci-Fi · Drama', bg: 'linear-gradient(160deg, #141C2A 0%, #26344A 100%)' },
+  { title: 'SPIRITED AWAY', year: '2001', genre: 'Animation · Fantasy', bg: 'linear-gradient(160deg, #2A1E30 0%, #3F2C4A 100%)' },
+  { title: 'THE DARK KNIGHT', year: '2008', genre: 'Action · Crime', bg: 'linear-gradient(160deg, #181A20 0%, #2B2F3A 100%)' },
+  { title: 'EVERYTHING EVERYWHERE ALL AT ONCE', year: '2022', genre: 'Sci-Fi · Comedy', bg: 'linear-gradient(160deg, #2E2016 0%, #4A3420 100%)' },
+  { title: 'PAST LIVES', year: '2023', genre: 'Romance · Drama', bg: 'linear-gradient(160deg, #1E2530 0%, #34404E 100%)' },
+  { title: 'MAD MAX: FURY ROAD', year: '2015', genre: 'Action · Adventure', bg: 'linear-gradient(160deg, #33200F 0%, #52331A 100%)' },
+  { title: 'LA LA LAND', year: '2016', genre: 'Musical · Romance', bg: 'linear-gradient(160deg, #221A35 0%, #362A52 100%)' },
+  { title: 'WHIPLASH', year: '2014', genre: 'Drama · Music', bg: 'linear-gradient(160deg, #2C1A14 0%, #45291F 100%)' },
+  { title: 'SPIDER-VERSE', year: '2018', genre: 'Animation · Action', bg: 'linear-gradient(160deg, #2E1622 0%, #4A2236 100%)' },
+  { title: 'THE GODFATHER', year: '1972', genre: 'Crime · Drama', bg: 'linear-gradient(160deg, #1F1A16 0%, #352C24 100%)' },
+  { title: 'KILLERS OF THE FLOWER MOON', year: '2023', genre: 'Crime · Western', bg: 'linear-gradient(160deg, #2B1C17 0%, #463026 100%)' },
 ]
+
+// 6 seconds: long enough to read all three cards, short enough to notice the change.
+const POSTER_INTERVAL = 6000
+
+// Fisher–Yates shuffle, so every visitor gets a different order.
+function shuffle(list) {
+  const a = [...list]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+/* Asks the API for random films. Plain fetch, not api(): this call must never
+   show "Waking up the server". If the server is asleep (Render's free plan),
+   try again a few times while it wakes; until then the built-in cards stay. */
+function useLibraryPosters() {
+  const [films, setFilms] = useState(null)
+  useEffect(() => {
+    let stopped = false
+    let timer
+    const load = async (triesLeft) => {
+      try {
+        const res = await fetch('/api/public/posters')
+        if (!res.ok) throw new Error(String(res.status))
+        const { films: list = [] } = await res.json()
+        if (stopped || list.length < 3) return
+        const cards = shuffle(list).map((f) => ({
+          title: f.title.toUpperCase(),
+          year: f.year,
+          genre: f.genres.join(' · '),
+          image: posterUrl(f.posterPath, 'w342'),
+          bg: `url("${posterUrl(f.posterPath, 'w342')}") center / cover, linear-gradient(160deg, #2E1E2A 0%, #4A2838 100%)`,
+        }))
+        // Download the images first, so cards never appear blank.
+        await Promise.all(cards.slice(0, 3).map((c) => new Promise((done) => {
+          const img = new Image()
+          img.onload = img.onerror = done
+          img.src = c.image
+        })))
+        cards.slice(3).forEach((c) => { new Image().src = c.image })
+        if (!stopped) setFilms(cards)
+      } catch {
+        if (!stopped && triesLeft > 0) timer = setTimeout(() => load(triesLeft - 1), 20_000)
+      }
+    }
+    load(3)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [])
+  return films
+}
+
+/* Moves the stack along every POSTER_INTERVAL. Pauses while the tab is hidden
+   or the pointer is over the cards; stays still if the visitor asked their
+   system to reduce motion. */
+function usePosterRotation(list) {
+  const [start, setStart] = useState(0)
+  const [paused, setPaused] = useState(false)
+  useEffect(() => setStart(0), [list])
+  useEffect(() => {
+    if (paused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const id = setInterval(() => {
+      if (!document.hidden) setStart((n) => (n + 1) % list.length)
+    }, POSTER_INTERVAL)
+    return () => clearInterval(id)
+  }, [paused, list])
+  const shown = [0, 1, 2].map((i) => list[(start + i) % list.length])
+  return { shown, pause: () => setPaused(true), resume: () => setPaused(false) }
+}
 
 /* Client-side checks mirror the server rules so users get instant feedback.
    The server still validates everything — never trust the client. */
@@ -68,6 +140,7 @@ export default function LandingPage() {
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [forgotSent, setForgotSent] = useState('') // confirmation after "Send reset link"
+  const posters = usePosterRotation(useLibraryPosters() ?? POSTERS)
 
   // Already signed in (e.g. saved token) → skip the landing page.
   if (user) return <Navigate to="/home" replace />
@@ -164,10 +237,16 @@ export default function LandingPage() {
           </p>
 
           {/* Stacked poster cards */}
-          <div className="poster-stack" aria-hidden="true">
-            {MOCK_POSTERS.map((p, i) => (
+          <div
+            className="poster-stack"
+            aria-hidden="true"
+            data-testid="poster-stack"
+            onMouseEnter={posters.pause}
+            onMouseLeave={posters.resume}
+          >
+            {posters.shown.map((p, i) => (
               <div
-                key={p.title}
+                key={`${i}-${p.title}`}
                 className={`poster poster--${i}`}
                 style={{ '--poster-bg': p.bg }}
               >
@@ -294,14 +373,7 @@ export default function LandingPage() {
 
             {activeTab !== 'forgot' && (
             <div className="field">
-              <div className="field__label-row">
-                <label htmlFor="password">Password</label>
-                {activeTab === 'signin' && (
-                  <button type="button" className="field__link" onClick={() => switchTab('forgot')}>
-                    Forgot password?
-                  </button>
-                )}
-              </div>
+              <label htmlFor="password">Password</label>
               <input
                 id="password"
                 type="password"
@@ -364,6 +436,14 @@ export default function LandingPage() {
               {activeTab === 'signin' ? 'Register' : 'Sign In'}
             </button>
           </p>
+          )}
+
+          {activeTab === 'signin' && (
+            <p className="auth-switch auth-switch--forgot">
+              <button type="button" className="auth-switch__btn" onClick={() => switchTab('forgot')}>
+                Forgot password?
+              </button>
+            </p>
           )}
 
           <div className="auth-install">

@@ -195,12 +195,22 @@ try {
   check('Old 7-day tokens (no typ) rejected', (await get('/movies', oldStyle)).status === 401)
   check('API responses: Cache-Control no-store', (await fetch(`${API}/health`)).headers.get('cache-control') === 'no-store')
 
+  // Sign-in page posters (from TMDB): open without sign-in, only film fields, rate limited (30 a minute per IP)
+  const postersRes = await fetch(`${API}/public/posters`)
+  const postersBody = await postersRes.json()
+  check('Public posters: open without sign-in → 200', postersRes.status === 200 && Array.isArray(postersBody.films))
+  check('Public posters: only title, year, genres, poster', postersBody.films.every((f) => Object.keys(f).sort().join() === 'genres,posterPath,title,year'))
+  const posterCodes = []
+  for (let i = 0; i < 31; i++) posterCodes.push((await fetch(`${API}/public/posters`)).status)
+  check('Public posters limit: 31st request in a minute → 429', posterCodes.slice(0, 29).every((c) => c === 200) && posterCodes.at(-1) === 429, posterCodes.slice(-3).join(' '))
+
   // SEC-006: production proxy mode (PROXY_SECRET set)
   const PAPI = `http://localhost:${PROXY_PORT}/api`
   await waitForServer(PAPI)
   check('Proxy mode: request without the secret → 403', (await fetch(`${PAPI}/tmdb/search?q=x`)).status === 403)
   check('Proxy mode: wrong secret → 403', (await fetch(`${PAPI}/tmdb/search?q=x`, { headers: { 'x-origin-secret': 'nope' } })).status === 403)
   check('Proxy mode: health still open', (await fetch(`${PAPI}/health`)).status === 200)
+  check('Proxy mode: public posters need the secret too', (await fetch(`${PAPI}/public/posters`)).status === 403)
   const viaProxy = await fetch(`${PAPI}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-origin-secret': PROXY_SECRET, 'X-Forwarded-For': '203.0.113.7' },

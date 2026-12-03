@@ -1,6 +1,6 @@
 # Cinilist — Threat Model
 
-**Version:** 1.7 · **Date:** 3 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.7) plus the v1.8 installable app built and tested locally
+**Version:** 1.8 · **Date:** 3 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.8) plus the v1.9 sign-in posters built and tested locally
 
 | Version | Change |
 |---|---|
@@ -12,6 +12,7 @@
 | 1.5 | **Admin page** added: new entry point `/api/admin/*`, new threats E5–E6, I9, D6 |
 | 1.6 | **Forgot password, My account, Stats, Where to watch** (PRD v1.7): new entry points `/api/auth/forgot-password`, `/api/auth/reset-password`, `/api/account/*`, `/api/movies/stats`; new third party **Brevo** (sends the emails). New threats S6–S7, I10–I12, D7. Checks added to `tests/security/security-checks.mjs` (SEC-010, SEC-011) |
 | 1.7 | **Installable app (PRD v1.8)**: new entry points `/manifest.webmanifest` and the service worker `/sw.js`. New threats T7 (a bad service worker) and I13 (private data left on the device). No new third party, no new server code |
+| 1.8 | **Sign-in posters (PRD v1.9)**: new unauthenticated entry point `GET /api/public/posters` (random films from TMDB). New threat D8 (using it to burn the TMDB quota or wake the server). No member data involved. Checks added to `tests/security/security-checks.mjs` |
 **Method:** data-flow diagram + STRIDE, with each threat rated by likelihood × impact. Several threats were **confirmed by testing the local API** (marked ✔ *confirmed*); nothing was attacked on the live site.
 
 **How to use this document:** it answers *"what could go wrong, and how bad would it be?"* The **Open risks** list (§7) is the work queue, and the **Test plan** (§8) is what to try next. Findings that turn out real get a `SEC-` entry in `BUG_LOG.md`.
@@ -103,6 +104,7 @@
 | `GET /api/movies` | JWT | status filter | Whitelisted statuses; always `WHERE user_id = <token's user>` |
 | `POST /api/movies` | JWT | tmdbId, status, rating, review | Type/format checks; title, poster and year fetched from TMDB (any sent in the body are ignored); parameterised SQL; unique per user+movie; 5,000 movies per user |
 | `PATCH/DELETE /api/movies/:id` | JWT | id, status, rating, review | UUID check; `WHERE id = $1 AND user_id = $2` → 404 for others' movies |
+| `GET /api/public/posters` | none | — | Takes no input; calls fixed TMDB lists server-side (key never sent to the browser); returns only title, year, ≤2 genres and a TMDB-shaped poster path; no adult titles; one pick cached 10 min (so at most ~4 TMDB calls per 10 min, whatever the traffic); **30 req/IP/min**; behind the proxy secret like every other path |
 | `GET /api/health` | none | — | Returns only `ok/degraded`; the one path Render answers without the proxy secret |
 | `/api/admin/*` (overview, users, events, health, sign-out, temp-password) | JWT + `is_admin` | user id, search text, event filters | `is_admin` read from the DB on every request; 404 for non-admins (logged `admin_denied`); 120 req/IP/min; POSTs need `X-Requested-With`; parameterised SQL; no password hashes or reviews returned |
 | Render directly (`cinilist-api.onrender.com`) | none | any request | 403 unless Vercel's `x-origin-secret` header matches `PROXY_SECRET` |
@@ -176,6 +178,7 @@
 | D4 | **TMDB quota abuse** through our proxy, getting the key throttled or banned | Requires an account; 100 requests per IP per minute (SEC-002) | L | M | Low | ✅ |
 | D5 | **Data loss** (accidental delete, bad migration) | Neon's built-in restore window | L | H | Medium | 🔍 Check Neon's restore period; no exported backups |
 | D7 | **Email bombing** (flooding someone's inbox with reset emails) or burning the free Brevo quota (300/day) | At most **1 email per account per minute**; 10 forgot requests per IP per hour | L | L | Low | ⚠️ Many IPs could still send up to 60 per hour to one address; watch `password_reset_requested` events on the admin page |
+| D8 | **Hammering `/api/public/posters`** to burn the TMDB quota or keep waking the server | Answer cached 10 minutes, so repeat calls never reach TMDB; 30 per IP per minute | L | L | Low | ✅ Tested: 31st call in a minute → 429 |
 | D6 | **Security events fill the database** during an attack | At most 300 stored per minute; 30-day retention | L | M | Low | ✅ Flood guard tested |
 
 ### E — Elevation of privilege (getting more power than allowed)

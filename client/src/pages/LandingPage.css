@@ -188,6 +188,20 @@
   border: 1px solid rgba(168, 188, 202, 0.1);
 }
 
+/* A new film fades in when the stack moves along */
+.poster {
+  animation: poster-in 0.6s ease-out;
+}
+
+@keyframes poster-in {
+  from { opacity: 0; translate: 0 8px; }
+  to   { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poster { animation: none; }
+}
+
 .poster:hover {
   transform: rotate(0deg) translateY(-14px) scale(1.03) !important;
   z-index: 10 !important;
@@ -453,6 +467,10 @@
   text-underline-offset: 2px;
 }
 
+.auth-switch--forgot {
+  margin-top: 10px;
+}
+
 .auth-switch__btn:hover {
   color: #E8B87A;
 }
@@ -517,25 +535,6 @@
 }
 
 /* ── Forgot password ── */
-.field__label-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.field__link {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--clr-amber);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.field__link:hover { color: #E8B87A; }
-
 .auth-success {
   padding: 11px 14px;
   background: rgba(159, 199, 162, 0.1);
@@ -547,3 +546,11 @@
 }
 
 .auth-install:not(:empty) { display: flex; justify-content: center; margin-top: 18px; }
+
+/* Long film names from members' libraries: at most 3 lines on a card */
+.poster__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
