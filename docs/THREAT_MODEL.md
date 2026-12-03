@@ -1,6 +1,6 @@
 # Cinilist — Threat Model
 
-**Version:** 1.6 · **Date:** 3 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.6) plus the v1.7 features built and tested locally
+**Version:** 1.7 · **Date:** 3 Dec 2026 · **Covers:** the live app at https://cinilist.vercel.app (PRD v1.7) plus the v1.8 installable app built and tested locally
 
 | Version | Change |
 |---|---|
@@ -11,6 +11,7 @@
 | 1.4 | Brought up to date with the code: entry points (§5) now list the refresh/logout endpoints and the current password and movie rules; E4 (CSRF) describes the refresh cookie and its guards |
 | 1.5 | **Admin page** added: new entry point `/api/admin/*`, new threats E5–E6, I9, D6 |
 | 1.6 | **Forgot password, My account, Stats, Where to watch** (PRD v1.7): new entry points `/api/auth/forgot-password`, `/api/auth/reset-password`, `/api/account/*`, `/api/movies/stats`; new third party **Brevo** (sends the emails). New threats S6–S7, I10–I12, D7. Checks added to `tests/security/security-checks.mjs` (SEC-010, SEC-011) |
+| 1.7 | **Installable app (PRD v1.8)**: new entry points `/manifest.webmanifest` and the service worker `/sw.js`. New threats T7 (a bad service worker) and I13 (private data left on the device). No new third party, no new server code |
 **Method:** data-flow diagram + STRIDE, with each threat rated by likelihood × impact. Several threats were **confirmed by testing the local API** (marked ✔ *confirmed*); nothing was attacked on the live site.
 
 **How to use this document:** it answers *"what could go wrong, and how bad would it be?"* The **Open risks** list (§7) is the work queue, and the **Test plan** (§8) is what to try next. Findings that turn out real get a `SEC-` entry in `BUG_LOG.md`.
@@ -106,6 +107,7 @@
 | `/api/admin/*` (overview, users, events, health, sign-out, temp-password) | JWT + `is_admin` | user id, search text, event filters | `is_admin` read from the DB on every request; 404 for non-admins (logged `admin_denied`); 120 req/IP/min; POSTs need `X-Requested-With`; parameterised SQL; no password hashes or reviews returned |
 | Render directly (`cinilist-api.onrender.com`) | none | any request | 403 unless Vercel's `x-origin-secret` header matches `PROXY_SECRET` |
 | The website (Vercel) | none | URL | React escapes all text; no `dangerouslySetInnerHTML` |
+| Service worker `/sw.js` + `/manifest.webmanifest` | none | — | Same-origin files only (CSP `default-src 'self'`); the worker answers only page navigations, and only when the network fails |
 | GitHub repo (public) | read: anyone | — | Secrets git-ignored; first commit scanned clean |
 | Hosting dashboards | account login | — | Depends on account security (2FA) |
 | Brevo (email sending) | API key | — | Key only in Render's environment; sender address verified in Brevo |
@@ -138,6 +140,7 @@
 | T4 | **Fake movie data**: any `title` text is accepted, not checked against TMDB | Length ≤ 255; React shows it as plain text | M | L | Low | ⚠️ ✔ *confirmed* (`<img onerror=…>` stored as a title). Only the user's own list shows it, so today it's **self-XSS at worst**; becomes **stored XSS** the day lists are shared. ✅ **SEC-009:** title, poster and year now come from TMDB |
 | T5 | **Malicious code pushed to GitHub** → auto-deployed | Only the owner can push; GitHub 2FA; secret scanning + push protection | L | H | Low | ⚠️ Branch protection off (single developer) |
 | T6 | **Compromised npm package** (supply chain) | `npm ci` with lockfiles; **Dependabot alerts** on | L | H | Low | ✅ `react-router` upgraded to v7 (SEC-004); `npm audit` 0 / 0 |
+| T7 | **A bad or stuck service worker** keeps serving old or altered pages to installed apps | Worker is a 20-line file in the repo, served from our own origin (browsers refuse workers from other sites); it never caches app pages or code, only `/offline.html`, so every online visit loads the current site; a changed `sw.js` replaces the old one on the next visit | L | M | Low | ✅ Tested locally (`install-app.spec.js`: only `/offline.html` in the cache) |
 
 ### R — Repudiation (no record of who did what)
 
@@ -153,6 +156,7 @@
 | I10 | **Find out which emails have accounts via "Forgot password"** | Same `200` answer for every email; the email is sent **after** the answer, so timing doesn't differ; 10 per IP per hour | L | M | Low | ✅ Tested locally (SEC-010) |
 | I11 | **"Download my data" leaks too much** (password hash, other users' movies) | Export reads only the signed-in user's rows; hash never selected | L | H | Low | ✅ Tested: no hash, no other user's review |
 | I12 | **Email provider (Brevo) holds users' email addresses** | Only the address, username and reset link are sent, and only when a reset is asked for; API key only in Render's settings | L | L | Low | 🔍 Check Brevo's data and retention settings once the account exists |
+| I13 | **Private data left on a shared phone** by the installed app (cached library, reviews) | The worker caches nothing but `/offline.html`; API responses are never cached; signing out clears the session as on the website | L | M | Low | ✅ Tested locally (cache contents checked) |
 | I2 | **Same, via login timing** | Dummy bcrypt check for unknown emails (SEC-001) | L | M | Low | ✅ Was ~0.27 s vs ~0.001 s; now **279 ms vs 286 ms** |
 | I3 | Reading another user's list | Every query filtered by `user_id` | L | H | Low | ✅ |
 | I4 | **Database dump** (hashes + emails) via leaked `DATABASE_URL` | Secret only in Render; rotated 27 & 30 Nov | L | H | Medium | ⚠️ App uses the Neon **owner** role (full rights); no IP allow-list (free plan) |

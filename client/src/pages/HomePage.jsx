@@ -8,6 +8,7 @@ import SearchPanel from '../components/SearchPanel'
 import MovieRow, { CardStrip, EmptyState } from '../components/MovieRow'
 import MovieModal from '../components/MovieModal'
 import TmdbCredit from '../components/TmdbCredit'
+import InstallApp from '../components/InstallApp'
 import './HomePage.css'
 
 const SORTS = [
@@ -292,6 +293,9 @@ export default function HomePage() {
             </section>
           </>
         )}
+        <div className="home__install">
+          <InstallApp />
+        </div>
         <TmdbCredit />
       </main>
 

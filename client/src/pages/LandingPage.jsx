@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../api'
 import TmdbCredit from '../components/TmdbCredit'
+import InstallApp from '../components/InstallApp'
 import './LandingPage.css'
 
 /* ── Mock posters — will be replaced with real TMDB data later ── */
@@ -364,6 +365,10 @@ export default function LandingPage() {
             </button>
           </p>
           )}
+
+          <div className="auth-install">
+            <InstallApp />
+          </div>
 
           <TmdbCredit />
 

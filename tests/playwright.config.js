@@ -25,5 +25,12 @@ export default defineConfig({
       url: 'http://localhost:5173',
       reuseExistingServer: true,
     },
+    // The built site, for the install-app checks (the service worker only runs in builds).
+    {
+      command: 'npm --prefix ../client run build && npm --prefix ../client run preview -- --strictPort',
+      url: 'http://localhost:4173',
+      reuseExistingServer: true,
+      timeout: 120_000,
+    },
   ],
 })

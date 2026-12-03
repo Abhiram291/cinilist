@@ -28,15 +28,17 @@ export async function sendMail({ to, subject, text, html }) {
   const mode = mailMode()
 
   if (mode === 'brevo') {
+    const from = env('MAIL_FROM')
+    if (!from) throw new Error('MAIL_FROM is not set on this server')
     const res = await fetch(BREVO_URL, {
       method: 'POST',
       headers: {
-        'api-key': process.env.BREVO_API_KEY,
+        'api-key': env('BREVO_API_KEY'),
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        sender: { email: process.env.MAIL_FROM, name: process.env.MAIL_FROM_NAME || 'Cinilist' },
+        sender: { email: from, name: env('MAIL_FROM_NAME') || 'Cinilist' },
         to: [{ email: to }],
         subject,
         textContent: text,
@@ -44,7 +46,7 @@ export async function sendMail({ to, subject, text, html }) {
       }),
       signal: AbortSignal.timeout(10_000),
     })
-    if (!res.ok) throw new Error(`Brevo answered ${res.status}`)
+    if (!res.ok) throw new Error(`Brevo answered ${res.status}${await brevoReason(res)}`)
     return true
   }
 
@@ -57,6 +59,21 @@ export async function sendMail({ to, subject, text, html }) {
   await appendFile(OUTBOX, JSON.stringify({ time: new Date().toISOString(), to, subject, text }) + '\n')
   console.log(`[mail] (local, not sent) to ${to}: ${subject}\n${text}\n`)
   return true
+}
+
+// Settings pasted into a dashboard often carry stray spaces or quotes.
+const env = (name) => String(process.env[name] ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').trim()
+
+// Brevo's short reason for a refusal, e.g. ": invalid_parameter: sender is invalid".
+// Email addresses are masked, so it is safe to store in the security log.
+async function brevoReason(res) {
+  try {
+    const body = await res.json()
+    const reason = [body.code, body.message].filter(Boolean).join(': ').slice(0, 200)
+    return reason ? `: ${reason.replace(/([\w.+-]{1,2})[\w.+-]*@/g, '$1***@')}` : ''
+  } catch {
+    return ''
+  }
 }
 
 // Minimal escaping for values placed in an email's HTML.

@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Cinilist
 
-**Version:** 1.7 (built and tested locally; v1.6 is live at https://cinilist.vercel.app)
+**Version:** 1.8 (built and tested locally; v1.7 is live at https://cinilist.vercel.app)
 **Project Type:** Full-Stack Learning & QA Portfolio Application (Synfolix Apprenticeship)
 **Tech Stack:** React (Vite), Node.js (Express), PostgreSQL (`pg`), TMDB API
 **Testing Stack:** Postman (API testing) & Playwright (end-to-end UI testing)
@@ -19,6 +19,7 @@
 | 1.5 | Access + refresh tokens and the `/api` proxy through Vercel (SEC-006). Rows 31–35. |
 | 1.6 | **Admin page** (`/admin`, admin only): overview, users, security events, health; two safe user actions. Rows 36–39, §6.4. |
 | 1.7 | **Forgot password, My account, Stats, Where to watch + More like this, library search and sort** (3 Dec 2026). Rows 40–46, §6.5. |
+| 1.8 | **Installable app (PWA)** with a "Get the Cinilist app" link (3 Dec 2026). Rows 47–49. |
 
 ### Changes from v1.0
 
@@ -79,6 +80,9 @@
 | 44 | 3.2 Home | — | **Search your movies** box (title contains, any case) and **Sort** (default, recently added, highest rated, title A–Z, release year) apply to every row; "N of M match" and a "Clear search" button | Big libraries were hard to scan |
 | 45 | 5 Schema | — | `password_resets` table (`user_id`, `token_hash`, `expires_at`, `used_at`); `user_movies.runtime_minutes` and `user_movies.genres` | Rows 40 and 42 |
 | 46 | 6.3 Movies | — | Adding a movie with an access token whose account was deleted answers `401 "User no longer exists"` instead of `500` | Found while testing account deletion |
+| 47 | 2 / 4 Installable app | — | The site is an installable web app (PWA): `manifest.webmanifest` (name, icons 192/512 + maskable, `start_url /home`, `display: standalone`, colour `#231820`), Apple touch icon and meta tags. Once installed it opens full screen from the Home Screen / app list, with its own icon. Free: no app store | Users asked for "an app"; app stores cost $25 (Google, once) or $99/year (Apple) |
+| 48 | 2.3 Sign-in + Home | — | **"Get the Cinilist app"** link under the sign-in form and at the bottom of `/home`. Chrome/Edge/Android: opens the browser's own install dialog. iPhone/iPad: Apple doesn't let websites trigger *Add to Home Screen*, so it opens a 3-step guide (Share → Add to Home Screen → Add). Hidden when already installed or when the browser can't install | One tap where the browser allows it, clear steps where it doesn't |
+| 49 | 4 Service worker | — | `/sw.js` (production builds only) caches **only** `/offline.html` and shows it when a page can't load without a connection. It never caches `/api` responses or library data | Installed apps need an offline screen; private data must not be stored on the device |
 
 ---
 
@@ -435,10 +439,11 @@ Run in the Postman app (**Run collection**) or from a terminal:
 2. **`e2e/search-and-list.spec.js`:** Search in the pill navbar → type "Dune" → **"+ Add to My List"** → result shows **In My List** → **My List** → the Dune card is in the My List row (and stored as `planning`). Also: add via the status dropdown; no-results message.
 3. **`e2e/review-and-status.spec.js`:** Open Dune from **My List** → status **Completed**, rating **9**, review → save → Dune leaves My List and appears **first** in **Recently Watched** with a `9/10` badge. Also: **✓ Mark watched**; Remove with **Keep** / **Yes, remove**.
 4. **`e2e/admin.spec.js`** (4 tests): a normal user has no Admin link, `/admin` sends them home and the API answers 404; the admin sees all four tabs and finds a user; **Sign out everywhere** logs the other user's browser out; a **temporary password** replaces the old one.
-5. **v1.7 specs** (11 tests): `password-reset.spec.js` (forgot → link from the local outbox → new password → sign in; the link works once), `account.spec.js` (change password, sign out everywhere across two browsers, download my data, delete account), `stats.spec.js`, `library-tools.spec.js` (search and every sort), `movie-extras.spec.js` (where to watch, opening a similar movie).
-6. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
+5. **`e2e/install-app.spec.js`** (7 tests, v1.8): iPhone and iPad user agents see the link and the right 3-step guide (Esc and "Got it" close it); hidden when opened from the Home Screen; hidden on a desktop browser that hasn't offered an install; a simulated Chrome install offer shows the link and opens the dialog; on the **built site** (`vite preview`, port 4173) the manifest and icons load, Chrome's own installability check (`Page.getInstallabilityErrors`) reports nothing, only `/offline.html` is cached, and going offline shows the offline screen.
+6. **v1.7 specs** (11 tests): `password-reset.spec.js` (forgot → link from the local outbox → new password → sign in; the link works once), `account.spec.js` (change password, sign out everywhere across two browsers, download my data, delete account), `stats.spec.js`, `library-tools.spec.js` (search and every sort), `movie-extras.spec.js` (where to watch, opening a similar movie).
+7. **`e2e/persistence.spec.js`:** Update status, rating and a multi-line review with special characters → reload → reopen the modal → the exact values come back from PostgreSQL. Also: clearing rating and review persists as `null`.
 
-Run with `cd tests && npx playwright test` (starts the API and client if needed).
+Run with `cd tests && npx playwright test` (starts the API, the dev client and the built client on 4173 if needed).
 
 ### 7.3 Security regression checks — `tests/security/`
 `node tests/security/security-checks.mjs` starts its own API on port 5003 with the rate limits switched on for localhost and runs 111 checks: security headers, generic duplicate-email message, equal login timing, register and TMDB rate limits, password rules, access/refresh tokens (cookie flags, rotation, reuse, logout, CSRF header), the production proxy secret, titles from TMDB, the 5,000-movie cap, the admin API (hidden from non-admins, no password hashes, actions work and are logged, flood guard on stored events), forgot/reset password (same answer for every email, one email a minute, hashed single-use 30-minute links, sessions ended, rate limit), my account (current password needed, 403 without the header, 429 after 5 wrong, export has no hash or other users' data, delete cascades and kills the old token), and the `[security]` log lines (including that reset links are never logged) (masked emails, no passwords). It deletes its own users. Local only; never against the live site. Threats and open risks are tracked in `docs/THREAT_MODEL.md`.

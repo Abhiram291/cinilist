@@ -1,0 +1,95 @@
+.install-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: transparent;
+  border: 1px solid rgba(223, 168, 106, 0.55);
+  border-radius: 999px;
+  color: var(--clr-amber);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.install-link:hover { background: rgba(223, 168, 106, 0.1); }
+.install-link__icon { display: inline-flex; }
+
+/* ── iPhone / iPad guide: a sheet from the bottom ── */
+.install-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  background: rgba(15, 10, 14, 0.7);
+}
+
+.install-guide__sheet {
+  width: 100%;
+  max-width: 420px;
+  padding: 24px 22px 20px;
+  background: #2E2029;
+  border: 1px solid rgba(103, 117, 133, 0.35);
+  border-radius: var(--radius-lg);
+  color: var(--clr-cream);
+  text-align: center;
+}
+
+.install-guide__icon { border-radius: 13px; }
+
+.install-guide__title {
+  margin: 12px 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.install-guide__lead { margin: 0 0 16px; font-size: 14px; color: var(--clr-steel); }
+
+.install-guide__steps {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.install-guide__steps li { display: flex; gap: 12px; align-items: flex-start; }
+
+.install-guide__num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--clr-amber);
+  color: #231820;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.install-guide__glyph { vertical-align: -3px; color: #4C9AFF; }
+
+.install-guide__note {
+  margin: 16px 0;
+  font-size: 12px;
+  color: var(--clr-slate);
+}
+
+.install-guide__close {
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--clr-amber);
+  color: #231820;
+  font-size: 15px;
+  font-weight: 700;
+}

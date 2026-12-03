@@ -13,4 +13,12 @@ export default defineConfig({
       '/api': process.env.API_PROXY_TARGET || 'http://localhost:5001',
     },
   },
+  // `npm run build && npm run preview`: the built site (with the app's service
+  // worker) on 4173, passing /api on the same way.
+  preview: {
+    port: 4173,
+    proxy: {
+      '/api': process.env.API_PROXY_TARGET || 'http://localhost:5001',
+    },
+  },
 })

@@ -545,3 +545,5 @@
   font-size: 13px;
   line-height: 1.5;
 }
+
+.auth-install:not(:empty) { display: flex; justify-content: center; margin-top: 18px; }
