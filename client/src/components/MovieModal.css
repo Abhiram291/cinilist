@@ -6,6 +6,7 @@
   align-items: flex-start;
   justify-content: center;
   padding: 48px 16px;
+  padding-top: calc(48px + env(safe-area-inset-top));
   overflow-y: auto;
   background: rgba(20, 13, 18, 0.78);
   backdrop-filter: blur(4px);

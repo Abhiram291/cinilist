@@ -33,6 +33,21 @@ test.describe('on an iPhone', () => {
     await expect(guide).toBeHidden()
   })
 
+  test('installed app: nothing sits under the status bar (clock, battery)', async ({ page }) => {
+    // Pretend the screen has an iPhone notch: 59px at the top.
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } })
+    await page.goto('/')
+    const heroTop = await page.getByRole('heading', { level: 1 }).evaluate((el) => el.getBoundingClientRect().top)
+    expect(heroTop).toBeGreaterThanOrEqual(59)
+    // The solid strip behind the status bar matches the page colour.
+    const band = await page.evaluate(() => {
+      const s = getComputedStyle(document.body, '::before')
+      return { height: s.height, position: s.position, bg: s.backgroundColor }
+    })
+    expect(band).toEqual({ height: '59px', position: 'fixed', bg: 'rgb(35, 24, 32)' })
+  })
+
   test('the link is hidden when already opened from the Home Screen', async ({ page }) => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true }))
     await page.goto('/')
